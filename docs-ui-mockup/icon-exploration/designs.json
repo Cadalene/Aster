@@ -1,0 +1,22 @@
+[
+  {
+    "id": "01-monoline",
+    "name": "粗单线勾勒",
+    "description": "六片花瓣，一处留白。"
+  },
+  {
+    "id": "02-one-line",
+    "name": "一笔画",
+    "description": "五瓣与短茎，一线相连。"
+  },
+  {
+    "id": "03-offset-print",
+    "name": "粗线与错位色块",
+    "description": "五瓣轮廓，暖黄偏印。"
+  },
+  {
+    "id": "04-close-crop",
+    "name": "局部特写",
+    "description": "花从一侧伸入，大胆裁切。"
+  }
+]

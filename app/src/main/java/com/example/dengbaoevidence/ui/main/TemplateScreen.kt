@@ -1,12 +1,13 @@
 package com.example.dengbaoevidence.ui.main
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,15 +18,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DragHandle
@@ -33,10 +32,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -49,8 +45,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,7 +57,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -75,16 +68,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.dengbaoevidence.data.DeviceTypeWithItems
 import com.example.dengbaoevidence.data.TemplateItemEntity
 import com.example.dengbaoevidence.theme.LocalEvidenceColors
+import com.example.dengbaoevidence.theme.LocalSpacing
+import com.example.dengbaoevidence.theme.tabular
 import kotlinx.coroutines.launch
 
 private val TemplatePageBackground: Color
   @Composable get() = MaterialTheme.colorScheme.background
-private val TemplateCardShape: Shape
-  @Composable get() = MaterialTheme.shapes.large
-private val TemplateNeutralSoft: Color
-  @Composable get() = LocalEvidenceColors.current.neutralSoft
-private val TemplateKeySoft: Color
-  @Composable get() = LocalEvidenceColors.current.keyScreenshotSoft
 private val TemplateKey: Color
   @Composable get() = LocalEvidenceColors.current.keyScreenshot
 
@@ -164,15 +153,11 @@ fun TemplateManagementScreen(
   Scaffold(
     containerColor = TemplatePageBackground,
     topBar = {
-      CenterAlignedTopAppBar(
-        title = { Text("设备类型模板", style = MaterialTheme.typography.titleLarge) },
-        actions = {
-          IconButton(onClick = onOpenSettings) {
-            Icon(Icons.Default.Settings, contentDescription = "设置")
-          }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-      )
+      PageTopBar(title = "设备类型模板") {
+        IconButton(onClick = onOpenSettings) {
+          Icon(Icons.Default.Settings, contentDescription = "设置")
+        }
+      }
     },
     floatingActionButton = {
       FloatingActionButton(onClick = { showCreateDialog = true }) {
@@ -188,7 +173,8 @@ fun TemplateManagementScreen(
     },
   ) { padding ->
     if (templates.isEmpty()) {
-      TemplateEmptyState(
+      EmptyState(
+        icon = { Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(42.dp)) },
         title = "还没有设备类型模板",
         supporting = "点击右下角新增一个模板",
         modifier = Modifier.fillMaxSize().padding(padding),
@@ -197,8 +183,8 @@ fun TemplateManagementScreen(
       LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(16.dp, 18.dp, 16.dp, 96.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(PageMargin, LocalSpacing.current.xs, PageMargin, 96.dp),
+        verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.m),
       ) {
         itemsIndexed(displayedTemplates, key = { _, template -> template.template.id }) { index, template ->
           TemplateRow(
@@ -265,8 +251,6 @@ fun TemplateManagementScreen(
         ) { Text("删除") }
       },
       dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } },
-      containerColor = TemplatePageBackground,
-      shape = TemplateCardShape,
     )
   }
 }
@@ -285,14 +269,14 @@ private fun TemplateRow(
   onDragEnd: () -> Unit,
   onDragCancel: () -> Unit,
 ) {
-  Card(
-    modifier =
-      Modifier
-        .zIndex(if (isDragging) 1f else 0f)
-        .graphicsLayer { translationY = dragOffset },
-    shape = TemplateCardShape,
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+  Surface(
+    modifier = Modifier
+      .zIndex(if (isDragging) 1f else 0f)
+      .graphicsLayer { translationY = dragOffset },
+    shape = MaterialTheme.shapes.large,
+    color = MaterialTheme.colorScheme.surface,
+    shadowElevation = if (isDragging) 6.dp else 0.dp,
+    border = if (isDragging) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
@@ -300,7 +284,7 @@ private fun TemplateRow(
     ) {
       Text(
         "${position + 1}",
-        style = MaterialTheme.typography.labelLarge,
+        style = MaterialTheme.typography.labelLarge.tabular(),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.width(28.dp),
       )
@@ -310,7 +294,7 @@ private fun TemplateRow(
         Spacer(Modifier.height(4.dp))
         Text(
           "${template.items.size} 个取证项",
-          style = MaterialTheme.typography.bodySmall,
+          style = MaterialTheme.typography.bodySmall.tabular(),
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
@@ -369,7 +353,7 @@ private fun TemplateCreateDialog(
     text = {
       Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.m),
       ) {
         OutlinedTextField(
           value = name,
@@ -405,8 +389,6 @@ private fun TemplateCreateDialog(
       TextButton(onClick = { onConfirm(name.trim(), copyFromTemplateId) }, enabled = name.isNotBlank()) { Text(confirmText) }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    containerColor = TemplatePageBackground,
-    shape = TemplateCardShape,
   )
 }
 
@@ -492,18 +474,7 @@ fun TemplateEditorScreen(
   Scaffold(
     containerColor = TemplatePageBackground,
     topBar = {
-      TopAppBar(
-        title = {
-          Text(
-            template?.template?.name ?: "模板",
-            style = MaterialTheme.typography.titleLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        },
-        navigationIcon = { TemplateBackButton(onBack) },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-      )
+      PageTopBar(title = template?.template?.name ?: "模板", onBack = onBack)
     },
     floatingActionButton = {
       FloatingActionButton(onClick = { if (template != null) showAddDialog = true }) {
@@ -512,7 +483,8 @@ fun TemplateEditorScreen(
     },
   ) { padding ->
     if (template == null) {
-      TemplateEmptyState(
+      EmptyState(
+        icon = { Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(42.dp)) },
         title = "模板不存在",
         supporting = "请返回模板列表重新选择",
         modifier = Modifier.fillMaxSize().padding(padding),
@@ -521,8 +493,8 @@ fun TemplateEditorScreen(
       LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().padding(padding),
-        contentPadding = PaddingValues(16.dp, 18.dp, 16.dp, 96.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(PageMargin, LocalSpacing.current.xs, PageMargin, 96.dp),
+        verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.m),
       ) {
         item(key = "template_info") {
           Text(
@@ -600,8 +572,6 @@ fun TemplateEditorScreen(
         ) { Text("删除") }
       },
       dismissButton = { TextButton(onClick = { deleteItemId = null }) { Text("取消") } },
-      containerColor = TemplatePageBackground,
-      shape = TemplateCardShape,
     )
   }
 }
@@ -620,14 +590,14 @@ private fun TemplateItemRow(
   onDragCancel: () -> Unit,
 ) {
   val isReserved = item.name == "其他"
-  Card(
-    modifier =
-      Modifier
-        .zIndex(if (isDragging) 1f else 0f)
-        .graphicsLayer { translationY = dragOffset },
-    shape = TemplateCardShape,
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+  Surface(
+    modifier = Modifier
+      .zIndex(if (isDragging) 1f else 0f)
+      .graphicsLayer { translationY = dragOffset },
+    shape = MaterialTheme.shapes.large,
+    color = MaterialTheme.colorScheme.surface,
+    shadowElevation = if (isDragging) 6.dp else 0.dp,
+    border = if (isDragging) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 11.dp, bottom = 11.dp),
@@ -635,17 +605,18 @@ private fun TemplateItemRow(
     ) {
       Text(
         "${position + 1}",
-        style = MaterialTheme.typography.labelLarge,
+        style = MaterialTheme.typography.labelLarge.tabular(),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.width(28.dp),
       )
       Column(modifier = Modifier.weight(1f)) {
         Text(item.name, fontWeight = FontWeight.Medium)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(LocalSpacing.current.s),
+          verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.xs),
+        ) {
           if (item.isKeyScreenshot) {
-            Surface(color = TemplateKeySoft, shape = RoundedCornerShape(4.dp)) {
-              Text("关键截图", color = TemplateKey, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
-            }
+            OutlinedTag("关键截图", TemplateKey)
           }
           item.wordOrder?.let {
             Text("Word 第 ${it + 1} 项", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -756,8 +727,6 @@ private fun TemplateItemDialog(
       ) { Text("保存") }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    containerColor = TemplatePageBackground,
-    shape = TemplateCardShape,
   )
 }
 
@@ -787,33 +756,5 @@ private fun TemplateNameDialog(
       TextButton(onClick = { onConfirm(name.trim()) }, enabled = name.isNotBlank()) { Text(confirmText) }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    containerColor = TemplatePageBackground,
-    shape = TemplateCardShape,
   )
-}
-
-@Composable
-private fun TemplateEmptyState(title: String, supporting: String, modifier: Modifier = Modifier) {
-  Column(
-    modifier = modifier.padding(horizontal = 32.dp),
-    verticalArrangement = Arrangement.Center,
-    horizontalAlignment = Alignment.CenterHorizontally,
-  ) {
-    Surface(color = TemplateNeutralSoft, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(70.dp)) {
-      Box(contentAlignment = Alignment.Center) {
-        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(42.dp))
-      }
-    }
-    Spacer(Modifier.height(16.dp))
-    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-    Spacer(Modifier.height(6.dp))
-    Text(supporting, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-  }
-}
-
-@Composable
-private fun TemplateBackButton(onBack: () -> Unit) {
-  IconButton(onClick = onBack) {
-    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-  }
 }

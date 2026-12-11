@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aster · 紫菀图标方向</title>
+<style>
+:root{color-scheme:light;--page:#efede7;--card:#fdfbf7;--ink:#23366d;--muted:#77786f;--line:#dad8cf;--paper:#f8f4eb;--gold:#e5bc68}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:#202a45;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}button{font:inherit;cursor:pointer}button:focus-visible{outline:2px solid var(--ink);outline-offset:3px}header{display:flex;justify-content:space-between;align-items:end;gap:24px;margin-bottom:30px}.page{max-width:1320px;padding:44px 40px 28px;margin:0 auto}.brand{font:500 52px/1 Georgia,serif;letter-spacing:-2px;margin:0}.eyebrow{color:var(--muted);font-size:12px;letter-spacing:3px;margin-bottom:12px}.subtitle{font-size:14px;color:var(--muted);margin:12px 0 0}.controls{display:flex;gap:8px;flex-wrap:wrap}.control-group{display:flex;border:1px solid var(--line);padding:3px;border-radius:8px;gap:2px}.control-group button{border:0;background:transparent;color:#687080;padding:8px 11px;border-radius:5px;font-size:12px;white-space:nowrap}.control-group button[aria-pressed=true]{background:var(--ink);color:#fff}.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}.option{background:var(--card);border-radius:18px;padding:26px 28px 22px;border:1px solid #e6e2d9;min-width:0}.option-heading{display:flex;gap:14px;align-items:baseline}.number{font:italic 500 24px Georgia,serif;color:#93958d}.option h2{font-size:18px;font-weight:600;margin:0;letter-spacing:.02em}.option p{font-size:12px;color:var(--muted);margin:6px 0 0}.art-row{display:flex;align-items:center;justify-content:center;gap:40px;padding:24px 0 22px}.hero{width:208px;height:208px}.icon{overflow:hidden;flex-shrink:0;border-radius:28%;background:var(--paper)}.icon img{width:100%;height:100%;display:block}.secondary{display:flex;flex-direction:column;gap:16px;align-items:center}.inverse{width:88px;height:88px}.mono{width:64px;height:64px}.secondary-label{font-size:11px;color:var(--muted);text-align:center;margin-top:6px}.bottom-row{display:flex;align-items:end;justify-content:space-between;gap:16px;border-top:1px solid #ece8df;padding-top:15px}.sizes{display:flex;gap:18px;align-items:end}.size-group{display:flex;flex-direction:column;align-items:center;gap:6px}.tiny48{width:48px;height:48px}.tiny32{width:32px;height:32px}.caption{font:11px/1.2 system-ui,sans-serif;color:var(--muted)}.wordmark{font:500 25px Georgia,serif;color:var(--ink);letter-spacing:-.6px;margin-bottom:8px}.footer{display:flex;justify-content:space-between;gap:12px;margin-top:20px;color:var(--muted);font-size:11px;letter-spacing:.03em}body[data-mask=circle] .icon{border-radius:50%}body[data-mask=rounded] .icon{border-radius:28%}
+@media(max-width:840px){.page{padding:28px 22px}.grid{gap:14px}.option{padding:20px}.art-row{gap:20px}.hero{width:160px;height:160px}.inverse{width:60px;height:60px}.mono{width:48px;height:48px}.option h2{font-size:16px}.number{font-size:20px}header{align-items:start;flex-direction:column;gap:18px}.brand{font-size:44px}}
+@media(max-width:620px){.grid{grid-template-columns:1fr}.hero{width:208px;height:208px}.art-row{gap:40px}.inverse{width:80px;height:80px}.mono{width:60px;height:60px}.footer{flex-direction:column}.page{padding:26px 16px}.option{padding:22px}.controls{gap:6px}}
+@media(max-width:360px){.hero{width:176px;height:176px}.art-row{gap:22px}.inverse{width:68px;height:68px}}
+</style>
+</head>
+<body data-mask="rounded">
+<main class="page">
+<header>
+ <div><div class="eyebrow">ASTER · 紫菀花</div><h1 class="brand">Aster</h1><p class="subtitle">粗线条 · 不对称 · 四个方向</p></div>
+ <div class="controls">
+  <div class="control-group" role="group" aria-label="图标配色"><button type="button" data-palette="paper" aria-pressed="true">米白底</button><button type="button" data-palette="inverse" aria-pressed="false">深蓝底</button></div>
+  <div class="control-group" role="group" aria-label="图标裁切"><button type="button" data-mask="rounded" aria-pressed="true">圆角</button><button type="button" data-mask="circle" aria-pressed="false">圆形</button></div>
+ </div>
+</header>
+<div class="grid">
+ <section class="option" data-design="01-monoline"><div class="option-heading"><span class="number">01</span><h2>粗单线勾勒</h2></div><p>六片花瓣，一处留白。</p><div class="art-row"><div class="icon hero"><img src="01-monoline.svg" alt="方向一：米白底，六瓣深蓝线描，右上花瓣有一处开口"></div><div class="secondary"><div><div class="icon inverse"><img src="01-monoline-inverse.svg" alt="深蓝底反白版本"></div><div class="secondary-label">反白</div></div><div><div class="icon mono"><img src="01-monoline-mono.svg" alt="单色主题图标预览"></div><div class="secondary-label">主题图标</div></div></div></div><div class="bottom-row"><div class="sizes"><div class="size-group"><div class="icon tiny48"><img src="01-monoline.svg" alt="48 像素预览"></div><span class="caption">48px</span></div><div class="size-group"><div class="icon tiny32"><img src="01-monoline.svg" alt="32 像素预览"></div><span class="caption">32px</span></div></div><div class="wordmark">Aster</div></div></section>
+ <section class="option" data-design="02-one-line"><div class="option-heading"><span class="number">02</span><h2>一笔画</h2></div><p>五瓣与短茎，一线相连。</p><div class="art-row"><div class="icon hero"><img src="02-one-line.svg" alt="方向二：一根连续的粗线画出五片花瓣，并向左下延伸成花茎"></div><div class="secondary"><div><div class="icon inverse"><img src="02-one-line-inverse.svg" alt="深蓝底反白版本"></div><div class="secondary-label">反白</div></div><div><div class="icon mono"><img src="02-one-line-mono.svg" alt="单色主题图标预览"></div><div class="secondary-label">主题图标</div></div></div></div><div class="bottom-row"><div class="sizes"><div class="size-group"><div class="icon tiny48"><img src="02-one-line.svg" alt="48 像素预览"></div><span class="caption">48px</span></div><div class="size-group"><div class="icon tiny32"><img src="02-one-line.svg" alt="32 像素预览"></div><span class="caption">32px</span></div></div><div class="wordmark">Aster</div></div></section>
+ <section class="option" data-design="03-offset-print"><div class="option-heading"><span class="number">03</span><h2>粗线与错位色块</h2></div><p>五瓣轮廓，暖黄偏印。</p><div class="art-row"><div class="icon hero"><img src="03-offset-print.svg" alt="方向三：深蓝五瓣轮廓，下方暖黄色圆形向右下错位"></div><div class="secondary"><div><div class="icon inverse"><img src="03-offset-print-inverse.svg" alt="深蓝底反白版本，保留暖黄色偏印"></div><div class="secondary-label">反白</div></div><div><div class="icon mono"><img src="03-offset-print-mono.svg" alt="去掉暖黄色块的单色主题图标预览"></div><div class="secondary-label">主题图标</div></div></div></div><div class="bottom-row"><div class="sizes"><div class="size-group"><div class="icon tiny48"><img src="03-offset-print.svg" alt="48 像素预览"></div><span class="caption">48px</span></div><div class="size-group"><div class="icon tiny32"><img src="03-offset-print.svg" alt="32 像素预览"></div><span class="caption">32px</span></div></div><div class="wordmark">Aster</div></div></section>
+ <section class="option" data-design="04-close-crop"><div class="option-heading"><span class="number">04</span><h2>局部特写</h2></div><p>花从一侧伸入，大胆裁切。</p><div class="art-row"><div class="icon hero"><img src="04-close-crop.svg" alt="方向四：放大的线描花朵，从画面右侧伸入，只露出部分花瓣"></div><div class="secondary"><div><div class="icon inverse"><img src="04-close-crop-inverse.svg" alt="深蓝底反白版本"></div><div class="secondary-label">反白</div></div><div><div class="icon mono"><img src="04-close-crop-mono.svg" alt="单色主题图标预览"></div><div class="secondary-label">主题图标</div></div></div></div><div class="bottom-row"><div class="sizes"><div class="size-group"><div class="icon tiny48"><img src="04-close-crop.svg" alt="48 像素预览"></div><span class="caption">48px</span></div><div class="size-group"><div class="icon tiny32"><img src="04-close-crop.svg" alt="32 像素预览"></div><span class="caption">32px</span></div></div><div class="wordmark">Aster</div></div></section>
+</div>
+<footer class="footer"><span>米白 / 深蓝 / 暖黄 · 108 × 108 矢量画布</span><span>设计方向稿 · 尚未替换 App 图标</span></footer>
+</main>
+<script>
+(()=>{
+ let palette='paper';
+ document.querySelectorAll('[data-palette]').forEach(button=>button.addEventListener('click',()=>{
+  palette=button.dataset.palette;
+  document.querySelectorAll('[data-palette]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+  document.querySelectorAll('[data-design]').forEach(card=>{
+   const id=card.dataset.design;
+   card.querySelectorAll('.hero img,.tiny48 img,.tiny32 img').forEach(img=>img.src=id+(palette==='inverse'?'-inverse':'')+'.svg');
+   card.querySelector('.inverse img').src=id+(palette==='inverse'?'':'-inverse')+'.svg';
+  });
+ }));
+ document.querySelectorAll('button[data-mask]').forEach(button=>button.addEventListener('click',()=>{
+  document.body.dataset.mask=button.dataset.mask;
+  document.querySelectorAll('button[data-mask]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+ }));
+})();
+</script>
+</body>
+</html>

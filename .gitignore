@@ -17,3 +17,12 @@
 local.properties
 keystore.properties
 *.jks
+*.keystore
+*.p12
+*.pem
+.env
+.env.*
+release/*.apk
+release/*.zip
+release/*.sha256
+release/*提示词*

@@ -45,6 +45,7 @@ object ProjectPackageExporter {
       ZipOutputStream(ExportFileIo.checkedOutput(destination.outputStream().buffered(), beforeWrite)).use { zip ->
         zip.setLevel(Deflater.BEST_SPEED)
         writeAsset(context, zip, VIEWER_ASSET_NAME, INDEX_ENTRY_NAME)
+        writeAsset(context, zip, TOOLS_ASSET_NAME, TOOLS_ENTRY_NAME)
 
         zip.setLevel(Deflater.NO_COMPRESSION)
         plan.photos.forEachIndexed { index, photo ->
@@ -265,7 +266,9 @@ object ProjectPackageExporter {
       .put("project", JSONObject()
         .put("id", data.project.id)
         .put("name", data.project.name)
-        .put("createdAt", data.project.createdAt))
+        .put("createdAt", data.project.createdAt)
+        .put("sLevel", data.project.sLevel)
+        .put("aLevel", data.project.aLevel))
       .put("summary", JSONObject()
         .put("deviceCount", plan.devices.size)
         .put("itemCount", plan.devices.sumOf { it.items.size })
@@ -327,7 +330,9 @@ object ProjectPackageExporter {
       .put("project", JSONObject()
         .put("id", data.project.id)
         .put("name", data.project.name)
-        .put("createdAt", Instant.ofEpochMilli(data.project.createdAt).toString()))
+        .put("createdAt", Instant.ofEpochMilli(data.project.createdAt).toString())
+        .put("sLevel", data.project.sLevel)
+        .put("aLevel", data.project.aLevel))
       .put("summary", JSONObject()
         .put("deviceCount", plan.devices.size)
         .put("itemCount", plan.devices.sumOf { it.items.size })
@@ -442,11 +447,13 @@ object ProjectPackageExporter {
 
   private const val VIEWER_ASSET_NAME = "project_viewer.html"
   private const val INDEX_ENTRY_NAME = "index.html"
+  private const val TOOLS_ASSET_NAME = "project_tools.html"
+  private const val TOOLS_ENTRY_NAME = "tools.html"
   private const val DATA_ENTRY_NAME = "data.js"
   private const val MANIFEST_ENTRY_NAME = "manifest.json"
   private const val EXPORT_FORMAT_VERSION = "1.2"
   private const val THUMBNAIL_MAX_EDGE_PX = 720
   private const val THUMBNAIL_JPEG_QUALITY = 82
   private const val MAX_PATH_SEGMENT_LENGTH = 80
-  private val REQUIRED_ENTRIES = listOf(INDEX_ENTRY_NAME, DATA_ENTRY_NAME, MANIFEST_ENTRY_NAME)
+  private val REQUIRED_ENTRIES = listOf(INDEX_ENTRY_NAME, TOOLS_ENTRY_NAME, DATA_ENTRY_NAME, MANIFEST_ENTRY_NAME)
 }

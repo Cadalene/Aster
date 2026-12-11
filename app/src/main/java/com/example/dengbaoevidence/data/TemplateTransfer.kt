@@ -113,7 +113,7 @@ object TemplateTransfer {
             )
           }
         }
-        require(parsedItems.map { it.name }.distinct().size == parsedItems.size) { "“$name”中存在同名取证项" }
+        require(parsedItems.map { normalizedProjectImportName(it.name) }.distinct().size == parsedItems.size) { "“$name”中存在同名取证项" }
         val orderedItems = parsedItems.sortedBy { it.displayOrder }.filterNot { it.name == TRANSFER_OTHER_ITEM_NAME }
           .mapIndexed { index, item -> item.copy(displayOrder = index, excludedFromProgress = false) } +
           TransferredTemplateItem(

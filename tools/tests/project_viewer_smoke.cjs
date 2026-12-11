@@ -32,6 +32,10 @@ async function run() {
       ],
     }],
   };
+  data.devices.push({
+    id: 2, name: 'Switch 01', typeName: 'Switch', createdAt: Date.now(),
+    recordedCount: 0, totalCount: 0, missingKeyScreenshotCount: 0, items: [],
+  });
   const html = fs.readFileSync(path.join(root, 'app/src/main/assets/project_viewer.html'), 'utf8')
     .replace('<script src="data.js"></script>', `<script>window.EVIDENCE_EXPORT = ${JSON.stringify(data)};</script>`);
   const browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' });
@@ -41,6 +45,28 @@ async function run() {
     page.on('pageerror', error => errors.push(error.message));
     await page.setContent(html);
     assert.equal(await page.title(), data.project.name);
+    assert.equal(await page.locator('#project-tools-link').getAttribute('href'), 'tools.html');
+    assert.equal(await page.locator('#project-tools-link').innerText(), '资料工具');
+    const workspaceTop = await page.locator('.workspace').evaluate(element => element.getBoundingClientRect().top);
+    assert.ok(workspaceTop <= 120, `Desktop header used ${workspaceTop}px`);
+    assert.ok((await page.locator('.photo').first().boundingBox()).y < 300, 'Photos should be visible near the top');
+    assert.equal(await page.locator('#type-picker').getAttribute('open'), null);
+    await page.locator('#type-picker summary').click();
+    await page.locator('[data-type-filter="Firewall"]').check();
+    await page.locator('[data-type-filter="Switch"]').check();
+    assert.match(await page.locator('#type-picker summary').innerText(), /已选 2/);
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.typeFilter), 'Switch');
+    assert.notEqual(await page.locator('#type-picker').getAttribute('open'), null, 'Keep the panel open for multiple selections');
+    assert.equal(await page.locator('.workspace').evaluate(element => element.getBoundingClientRect().top), workspaceTop, 'The filter panel must not push photos down');
+    await page.locator('[data-type-filter="Switch"]').uncheck();
+    await page.locator('[data-type-filter="Firewall"]').uncheck();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#type-picker').getAttribute('open'), null);
+    assert.equal(await page.locator('#type-picker summary').evaluate(element => element === document.activeElement), true);
+    await page.locator('#project-info summary').click();
+    assert.match(await page.locator('.project-info-panel').innerText(), /创建于/);
+    await page.locator('#search').click();
+    assert.equal(await page.locator('#project-info').getAttribute('open'), null);
     assert.equal(await page.locator('.item-section .badge').filter({ hasText: '关键截图' }).count(), 0);
     assert.equal(await page.locator('#modal-download').count(), 0);
     await page.locator('.photo').first().click();
@@ -94,14 +120,23 @@ async function run() {
     assert.deepEqual(await page.locator('.item-title').allTextContents(), ['Not applicable']);
     await page.locator('#compliance').selectOption('all');
     assert.deepEqual(await page.locator('.item-title').allTextContents(), ['Policy', 'Empty', 'Failed', 'Not applicable']);
+    await page.locator('#type-picker summary').click();
     await page.locator('[data-type-filter="Firewall"]').check();
+    await page.locator('#search').click();
     assert.equal(await page.locator('.item-title').count(), 4);
     await page.locator('#compliance').selectOption('compliant');
     assert.deepEqual(await page.locator('.item-title').allTextContents(), ['Policy']);
     await page.locator('[data-mode="item"]').click();
     assert.equal(await page.locator('.item-title').filter({ hasText: 'Empty' }).count(), 0);
     await page.locator('[data-mode="device"]').click();
+    await page.setViewportSize({ width: 1366, height: 768 });
+    assert.ok((await page.locator('.content').boundingBox()).height >= 620, 'Keep enough preview space on a laptop');
     await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await page.locator('#type-picker summary').click();
+    const filterBox = await page.locator('#type-filters').boundingBox();
+    assert.ok(filterBox.x >= 0 && filterBox.x + filterBox.width <= 390, 'Mobile filters must fit the viewport');
+    await page.keyboard.press('Escape');
     await page.locator('.photo').first().click();
     await page.locator('#modal-image').evaluate(image => image.decode());
     await page.screenshot({ path: path.join(reportDir, 'mobile-photo.png') });
@@ -111,7 +146,7 @@ async function run() {
     assert.ok(mobileViewport.x >= 0 && mobileViewport.x + mobileViewport.width <= 390);
     await page.locator('#modal-close').click();
     assert.deepEqual(errors, []);
-    console.log('PASS: conclusion filters exclude unrecorded items, type filtering, badges, removed download, wheel zoom, 1:1 drag, bounds, keyboard navigation, reset, responsive close button, no JS errors');
+    console.log('PASS: compact header, overlay type filtering and multi-select, project information, laptop preview space, conclusion filters exclude unrecorded items, badges, removed download, wheel zoom, 1:1 drag, bounds, keyboard navigation, reset, responsive controls, no JS errors');
   } finally {
     await browser.close();
   }

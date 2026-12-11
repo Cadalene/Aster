@@ -11,9 +11,15 @@ import com.example.dengbaoevidence.data.DeviceWithItems
 import com.example.dengbaoevidence.data.EvidenceConclusion
 import com.example.dengbaoevidence.data.EvidenceItemWithPhotos
 import com.example.dengbaoevidence.data.PhotoRegistration
+import com.example.dengbaoevidence.data.ProjectPackageImporter
+import com.example.dengbaoevidence.data.ProjectImportArchive
+import com.example.dengbaoevidence.data.ProjectImportPlan
+import com.example.dengbaoevidence.data.ProjectImportMode
+import com.example.dengbaoevidence.data.SourceItemKey
 import com.example.dengbaoevidence.data.ProjectPackageExporter
 import com.example.dengbaoevidence.data.ProjectEntity
 import com.example.dengbaoevidence.data.ProjectSummary
+import com.example.dengbaoevidence.data.ProjectSupplementPlan
 import com.example.dengbaoevidence.data.TemplateItemEntity
 import com.example.dengbaoevidence.data.TemplateConflictStrategy
 import com.example.dengbaoevidence.data.TemplateImportPreview
@@ -34,6 +40,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +65,8 @@ enum class SaveStatus {
 enum class ExportKind { TEMPLATES, BACKUP, WORD, PROJECT_PACKAGE }
 
 data class ExportProgress(val kind: ExportKind, val projectId: Long?, val percent: Int, val message: String)
+
+data class PendingProjectImport(val projectId: Long, val archive: ProjectImportArchive, val plan: ProjectImportPlan? = null, val mode: ProjectImportMode = ProjectImportMode.COMPLETE)
 
 data class BackupPreflight(val directory: Uri, val useSubdirectory: Boolean, val space: BackupSpacePreview? = null)
 
@@ -87,6 +96,105 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
   private val _wordTemplateRevision = MutableStateFlow(0)
   val wordTemplateRevision = _wordTemplateRevision.asStateFlow()
 
+  private val _projectImport = MutableStateFlow<PendingProjectImport?>(null)
+  val projectImport = _projectImport.asStateFlow()
+  private val _projectImportBusy = MutableStateFlow(false)
+  val projectImportBusy = _projectImportBusy.asStateFlow()
+
+  fun prepareProjectImport(projectId: Long, context: Context, uri: Uri) {
+    if (_projectImportBusy.value || _projectImport.value != null || _exportProgress.value != null || _backupPreflight.value != null || _wordTemplateBusy.value) return
+    _projectImportBusy.value = true
+    viewModelScope.launch {
+      val file = File(context.cacheDir, "project_import_${UUID.randomUUID()}.zip")
+      try {
+        savePendingNotesForImport()
+        val archive = withContext(Dispatchers.IO) {
+          repository.cleanupOrphanedProjectImports(File(context.filesDir, "originals"))
+          requireNotNull(context.contentResolver.openInputStream(uri)) { "无法读取所选文件" }.use { input ->
+            file.outputStream().buffered().use { output ->
+              val buffer = ByteArray(64 * 1024)
+              var total = 0L
+              while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= 8L * 1024 * 1024 * 1024) { "项目浏览包过大" }
+                output.write(buffer, 0, count)
+              }
+            }
+          }
+          ProjectPackageImporter.read(file)
+        }
+        _projectImport.value = PendingProjectImport(projectId, archive)
+      } catch (error: Exception) {
+        withContext(NonCancellable + Dispatchers.IO) { file.delete() }
+        if (error is CancellationException) throw error
+        showError("项目浏览包读取失败", error)
+      } finally { _projectImportBusy.value = false }
+    }
+  }
+
+  fun previewProjectImport(selectedDeviceIds: Set<Long>, mode: ProjectImportMode) {
+    val pending = _projectImport.value ?: return
+    if (_projectImportBusy.value) return
+    _projectImportBusy.value = true
+    viewModelScope.launch {
+      try {
+        savePendingNotesForImport()
+        val plan = withContext(Dispatchers.IO) { repository.previewProjectImport(pending.projectId, pending.archive, selectedDeviceIds) }
+        _projectImport.value = pending.copy(plan = plan, mode = mode)
+      } catch (error: Exception) {
+        if (error is CancellationException) throw error
+        showError("导入预览失败", error)
+      } finally { _projectImportBusy.value = false }
+    }
+  }
+
+  fun editProjectImportSelection() {
+    if (!_projectImportBusy.value) _projectImport.value = _projectImport.value?.copy(plan = null)
+  }
+
+  fun cancelProjectImport() {
+    if (_projectImportBusy.value) return
+    val file = _projectImport.value?.archive?.file
+    _projectImport.value = null
+    viewModelScope.launch(Dispatchers.IO) { file?.delete() }
+  }
+
+  fun confirmProjectImport(context: Context, incomingConclusions: Set<SourceItemKey>) {
+    val pending = _projectImport.value ?: return
+    val plan = pending.plan ?: return
+    val mode = pending.mode
+    if (_projectImportBusy.value) return
+    _projectImportBusy.value = true
+    viewModelScope.launch {
+      try {
+        savePendingNotesForImport()
+        val result = repository.importProjectPackage(pending.archive, plan, mode,
+          if (mode == ProjectImportMode.COMPLETE) incomingConclusions else emptySet(), File(context.filesDir, "originals"))
+        _projectImport.value = null
+        withContext(Dispatchers.IO) { pending.archive.file.delete() }
+        _errorMessage.value = "导入完成：新增 ${result.devicesAdded} 台设备，合并 ${result.devicesMerged} 台设备，新增 ${result.itemsAdded} 个取证项、${result.photosAdded} 张照片，跳过 ${result.duplicatePhotosSkipped} 张重复照片"
+      } catch (error: Exception) {
+        if (error is CancellationException) throw error
+        _projectImport.value = pending.copy(plan = null)
+        showError("导入失败，原有数据未修改", error)
+      } finally { _projectImportBusy.value = false }
+    }
+  }
+
+  private suspend fun savePendingNotesForImport() {
+    pendingNotes.toMap().forEach { (itemId, note) ->
+      noteJobs.remove(itemId)?.cancelAndJoin()
+      repository.updateNote(itemId, note)
+      if (pendingNotes[itemId] == note) {
+        pendingNotes.remove(itemId)
+        setStatus(itemId, SaveStatus.SAVED)
+      }
+    }
+  }
+
   fun importWordTemplate(context: Context, uri: Uri) {
     changeWordTemplate { WordTemplateStore.import(context, uri) }
   }
@@ -96,7 +204,7 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
   }
 
   private fun changeWordTemplate(action: () -> Unit) {
-    if (_wordTemplateBusy.value || _exportProgress.value != null || _backupPreflight.value != null) {
+    if (_wordTemplateBusy.value || _exportProgress.value != null || _backupPreflight.value != null || _projectImportBusy.value || _projectImport.value != null) {
       _errorMessage.value = "请等待当前导出或模板操作完成"
       return
     }
@@ -131,20 +239,37 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
 
   fun observeEvidenceItem(itemId: Long): Flow<EvidenceItemWithPhotos?> = repository.observeEvidenceItem(itemId)
 
-  fun createProject(name: String, onCreated: (Long) -> Unit) {
+  fun createProject(name: String, sLevel: Int, aLevel: Int, onCreated: (Long) -> Unit) {
     if (name.isBlank()) return
     viewModelScope.launch {
-      runCatching { repository.createProject(name) }
+      runCatching { repository.createProject(name, sLevel, aLevel) }
         .onSuccess(onCreated)
         .onFailure { showError("创建项目失败", it) }
     }
   }
 
-  fun renameProject(projectId: Long, name: String) {
+  fun updateProjectDetails(projectId: Long, name: String, sLevel: Int, aLevel: Int) {
     if (name.isBlank()) return
     viewModelScope.launch {
-      runCatching { repository.renameProject(projectId, name) }
-        .onFailure { showError("修改项目名称失败", it) }
+      runCatching { repository.updateProjectDetails(projectId, name, sLevel, aLevel) }
+        .onFailure { showError("保存项目信息失败", it) }
+    }
+  }
+
+  fun previewProjectSupplements(projectId: Long, onPreview: (ProjectSupplementPlan?) -> Unit) {
+    viewModelScope.launch {
+      runCatching { repository.previewProjectSupplements(projectId) }
+        .onSuccess(onPreview)
+        .onFailure { showError("预览补齐失败", it); onPreview(null) }
+    }
+  }
+
+  fun applyProjectSupplements(preview: ProjectSupplementPlan, onFinished: () -> Unit) {
+    viewModelScope.launch {
+      runCatching { repository.applyProjectSupplements(preview) }
+        .onSuccess { _errorMessage.value = "已新增 ${it} 个取证项" }
+        .onFailure { showError("补齐取证项失败", it) }
+      onFinished()
     }
   }
 
@@ -250,7 +375,7 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
   }
 
   fun prepareBackup(context: Context, directory: Uri, useSubdirectory: Boolean = true) {
-    if (_exportProgress.value != null || _wordTemplateBusy.value) {
+    if (_exportProgress.value != null || _wordTemplateBusy.value || _projectImportBusy.value || _projectImport.value != null) {
       _errorMessage.value = "已有导出任务，请等待完成"
       return
     }
@@ -501,6 +626,7 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
     context: Context,
     directory: Uri,
     useSubdirectory: Boolean = true,
+    compressImages: Boolean = false,
   ) {
     var name = "项目"
     val date = ExportFileIo.dateSuffix()
@@ -511,7 +637,7 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
       produce = { file, progress ->
         val data = repository.getProjectExportData(projectId)
         name = data.project.name
-        WordExporter.export(context, data, file, progress)
+        WordExporter.export(context, data, file, progress, compressImages = compressImages)
       },
       successMessage = { summary ->
         if (summary.photoCount == 0) {
@@ -548,7 +674,7 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
   }
 
   private fun rejectDeletionDuringExport(onFinished: (Boolean) -> Unit): Boolean {
-    if (_exportProgress.value == null && _backupPreflight.value == null) return false
+    if (_exportProgress.value == null && _backupPreflight.value == null && !_projectImportBusy.value && _projectImport.value == null) return false
     _errorMessage.value = "正在检查备份或导出，为保护照片完整性，请完成或取消后再删除"
     onFinished(false)
     return true
@@ -567,7 +693,7 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
     produce: suspend (File, (Int, String) -> Unit) -> T,
     successMessage: (T) -> String,
   ) {
-    if (_exportProgress.value != null || _backupPreflight.value != null || _wordTemplateBusy.value) {
+    if (_exportProgress.value != null || _backupPreflight.value != null || _wordTemplateBusy.value || _projectImportBusy.value || _projectImport.value != null) {
       _errorMessage.value = "已有导出或备份确认任务，请完成或取消后重试"
       return
     }

@@ -1,11 +1,13 @@
 package com.example.dengbaoevidence.data
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.util.zip.ZipFile
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -68,6 +70,55 @@ class WordExporterTest {
       }
     } finally {
       testDirectory.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun compressesOnlyLargeImagesAndKeepsOriginalFiles() {
+    val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    val directory = File(context.cacheDir, "word_compression_${System.nanoTime()}").apply { mkdirs() }
+    try {
+      val small = File(directory, "small.png")
+      val large = File(directory, "large.png")
+      for ((file, width) in listOf(small to 200, large to 3200)) {
+        val bitmap = Bitmap.createBitmap(width, 1200, Bitmap.Config.ARGB_8888)
+        try {
+          bitmap.eraseColor(Color.WHITE)
+          file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally {
+          bitmap.recycle()
+        }
+      }
+      val photos = listOf(small, large).mapIndexed { index, file ->
+        PhotoEntity(id = index + 1L, evidenceItemId = 1L, path = file.absolutePath, createdAt = 1, sortOrder = index, sha256 = "")
+      }
+      val evidence = EvidenceItemEntity(
+        id = 1, deviceId = 1, name = "关键截图", displayOrder = 0,
+        isKeyScreenshot = true, wordOrder = 0, excludedFromProgress = false, isTemporary = false, updatedAt = 1,
+      )
+      val device = DeviceEntity(id = 1, projectId = 1, name = "设备", typeName = "交换机", createdAt = 1)
+      val data = ProjectExportData(ProjectEntity(1, "测试项目", 1), listOf(DeviceWithItems(device, listOf(EvidenceItemWithPhotos(evidence, photos)))))
+      val normal = File(directory, "normal.docx")
+      val compressed = File(directory, "compressed.docx")
+      val smallBytes = small.readBytes()
+      val largeBytes = large.readBytes()
+      assertEquals(2, WordExporter.export(context, data, normal).photoCount)
+      assertEquals(2, WordExporter.export(context, data, compressed, compressImages = true).photoCount)
+      ZipFile(normal).use { original ->
+        assertArrayEquals(largeBytes, original.getInputStream(original.getEntry("word/media/image2.png")).use { it.readBytes() })
+      }
+      ZipFile(compressed).use { result ->
+        assertArrayEquals(smallBytes, result.getInputStream(result.getEntry("word/media/image1.png")).use { it.readBytes() })
+        val entry = result.getEntry("word/media/image2.png")
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        result.getInputStream(entry).use { BitmapFactory.decodeStream(it, null, bounds) }
+        assertTrue(maxOf(bounds.outWidth, bounds.outHeight) in 1..2400)
+        assertTrue(entry.size < largeBytes.size)
+      }
+      assertArrayEquals(smallBytes, small.readBytes())
+      assertArrayEquals(largeBytes, large.readBytes())
+    } finally {
+      directory.deleteRecursively()
     }
   }
 

@@ -21,8 +21,8 @@ android {
         applicationId = "com.walter.dengbaoevidence"
         minSdk = 26
         targetSdk = 36
-        versionCode = 37
-        versionName = "1.9.0"
+        versionCode = 45
+        versionName = "1.14.3"
     }
 
     signingConfigs {
@@ -103,6 +103,7 @@ dependencies {
 
   // Local tests: jUnit, coroutines, Android runner
   testImplementation(libs.junit)
+  testImplementation("org.json:json:20240303")
   testImplementation(libs.kotlinx.coroutines.test)
 
   // Instrumented tests: jUnit rules and runners

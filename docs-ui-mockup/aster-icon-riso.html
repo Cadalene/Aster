@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aster 图标：孔版印刷质感</title>
+<style>
+  :root { --ink: #1B2340; --muted: #5A5E70; --page: #ECE8DF; --card: #FFFDF8;
+    --font: "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", system-ui, sans-serif; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: var(--font); background: var(--page); color: var(--ink); line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  .doc { max-width: 1180px; margin: 0 auto; padding: 44px 24px 72px; }
+  header { max-width: 720px; margin-bottom: 26px; }
+  h1 { font-size: 27px; line-height: 1.25; margin-bottom: 8px; }
+  header p { color: var(--muted); font-size: 14.5px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .v { background: var(--card); border-radius: 22px; padding: 22px; }
+  .v h2 { font-size: 16px; margin-bottom: 2px; }
+  .v .sub { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+  .row { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  .hero { width: 220px; height: 220px; border-radius: 50%; overflow: hidden; box-shadow: 0 10px 24px -14px rgba(27,35,64,.55); flex: none; }
+  svg { width: 100%; height: 100%; display: block; }
+  .side { display: grid; gap: 12px; }
+  .masks { display: flex; gap: 12px; }
+  .m { width: 72px; height: 72px; overflow: hidden; box-shadow: 0 4px 12px -8px rgba(27,35,64,.5); }
+  .m.sq { border-radius: 28%; } .m.tear { border-radius: 50% 50% 50% 14%; }
+  .home { border-radius: 14px; padding: 10px 12px; display: flex; gap: 12px; align-items: center; }
+  .home.light { background: linear-gradient(160deg, #DCE6F2, #F1E4D6); }
+  .home.dark { background: linear-gradient(160deg, #1D2333, #3A2F45); }
+  .t { width: 48px; height: 48px; border-radius: 50%; overflow: hidden; flex: none; }
+  .d { width: 48px; height: 48px; border-radius: 50%; flex: none; }
+  .cap { font-size: 11.5px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main class="doc">
+  <header>
+    <h1>Aster 图标：孔版印刷质感</h1>
+    <p>同一种印刷质感套在 1A 和 3A 两种花形上，各做了「轻」「重」两档颗粒。线条边缘有起伏，油墨里有颗粒和没印满的小白点，深蓝和暖黄像两次套印，重叠处颜色会叠深。重点看桌面上 48 像素那一个：质感缩小后还能不能看出来。</p>
+  </header>
+  <div class="grid" id="root"></div>
+</main>
+<script>
+/* ---------------- 颜色（孔版油墨色，比屏幕色略灰、略暖） ---------------- */
+const PAPER = '#F5EEE1';
+const INK_BLUE = '#2B3F9E';
+const INK_YELLOW = '#F2B13E';
+const SW = 6.5;
+
+/* ---------------- 几何 ---------------- */
+const rad = a => a * Math.PI / 180;
+const P = p => `${p[0]},${p[1]}`;
+function petalPath(c, a, inner, len, w) {
+  const tip = inner + len;
+  const local = [
+    [0, -inner], [w * 0.9, -inner - len * 0.12], [w * 1.15, -tip + w * 1.1], [0, -tip],
+    [-w * 1.15, -tip + w * 1.1], [-w * 0.9, -inner - len * 0.12], [0, -inner],
+  ];
+  const s = Math.sin(rad(a)), co = Math.cos(rad(a));
+  const q = local.map(([x, y]) => [+(c[0] + x * co - y * s).toFixed(2), +(c[1] + x * s + y * co).toFixed(2)]);
+  return `M${P(q[0])} C${P(q[1])} ${P(q[2])} ${P(q[3])} C${P(q[4])} ${P(q[5])} ${P(q[6])}`;
+}
+const petal = (c, a, inner, len, w, color, open = 1) =>
+  `<path d="${petalPath(c, a, inner, len, w)}" fill="none" stroke="${color}" stroke-width="${SW}" stroke-linecap="round" stroke-linejoin="round"${open < 1 ? ` pathLength="100" stroke-dasharray="${open * 100} 100"` : ''}/>`;
+const dot = (c, r, color) => `<circle cx="${c[0]}" cy="${c[1]}" r="${r}" fill="${color}"/>`;
+
+/* ---------------- 质感滤镜 ----------------
+   rough：低频噪声扭曲边缘，让线条有手作的起伏
+   grain：高频噪声挖掉一部分油墨，形成颗粒和没印满的白点
+   颗粒尺寸按画布单位设定，所以缩小到桌面图标时颗粒也跟着变小，但边缘起伏仍然可见 */
+let uid = 0;
+function defs(level) {
+  const id = ++uid;
+  const g = level === 'heavy'
+    ? { warp: 2.8, freq: 0.42, k: 7, b: -2.55, paper: 0.10 }
+    : { warp: 1.8, freq: 0.55, k: 6, b: -1.75, paper: 0.06 };
+  const f = `
+  <defs>
+    <filter id="ink${id}" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.06" numOctaves="2" seed="${3 + id % 5}" result="warp"/>
+      <feDisplacementMap in="SourceGraphic" in2="warp" scale="${g.warp}" xChannelSelector="R" yChannelSelector="G" result="rough"/>
+      <feTurbulence type="fractalNoise" baseFrequency="${g.freq}" numOctaves="2" seed="${11 + id % 7}" result="noise"/>
+      <feColorMatrix in="noise" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  ${g.k} 0 0 0 ${g.b}" result="mask"/>
+      <feComposite in="rough" in2="mask" operator="in" result="grainy"/>
+      <feGaussianBlur in="grainy" stdDeviation="0.18"/>
+    </filter>
+    <filter id="paper${id}" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/>
+      <feColorMatrix in="n" type="matrix" values="0 0 0 0 0.42  0 0 0 0 0.36  0 0 0 0 0.28  0 0 0 ${g.paper * 4} ${-g.paper * 1.2}"/>
+      <feComposite in2="SourceGraphic" operator="in"/>
+    </filter>
+  </defs>`;
+  return { id, f };
+}
+
+/* ---------------- 两种花形 ---------------- */
+// 每个构图返回两层：黄色层（底）和蓝色层（叠印在上，正片叠底）
+const SHAPES = {
+  '1A': {
+    name: '1A 单线花',
+    yellow: () => dot([53.4, 56.2], 5.2, INK_YELLOW),               // 花心故意偏出一点，像套印没对准
+    blue: () => {
+      const c = [52, 55];
+      return [petal(c, -4, 6, 21, 7.5, INK_BLUE), petal(c, 66, 6, 17, 7, INK_BLUE), petal(c, 140, 6, 22, 7.5, INK_BLUE, 0.8),
+        petal(c, 210, 6, 18, 7, INK_BLUE), petal(c, 282, 6, 23, 7.8, INK_BLUE)].join('');
+    },
+  },
+  '3A': {
+    name: '3A 线描花加错位黄块',
+    yellow: () => dot([62, 62], 17, INK_YELLOW),
+    blue: () => {
+      const c = [51, 52];
+      return [petal(c, 8, 6, 20, 7.2, INK_BLUE), petal(c, 78, 6, 17, 6.8, INK_BLUE), petal(c, 150, 6, 21, 7.4, INK_BLUE),
+        petal(c, 218, 6, 17, 6.8, INK_BLUE), petal(c, 290, 6, 22, 7.6, INK_BLUE), dot(c, 4.2, INK_BLUE)].join('');
+    },
+  },
+};
+
+function iconSvg(shape, level, mono = null) {
+  const { id, f } = defs(level);
+  const s = SHAPES[shape];
+  if (mono) {
+    // 主题图标：系统只取单色轮廓，所以用不带质感的简化线稿
+    const fg = mono === 'light' ? '#22306E' : '#C9D3FF';
+    const bg = mono === 'light' ? '#D7DEF5' : '#2F3757';
+    const body = (s.yellow() .replaceAll(INK_YELLOW, fg).replace('/>', ' fill-opacity=".35"/>')) + s.blue().replaceAll(INK_BLUE, fg);
+    return `<svg viewBox="18 18 72 72" xmlns="http://www.w3.org/2000/svg"><rect width="108" height="108" fill="${bg}"/>${body}</svg>`;
+  }
+  return `<svg viewBox="18 18 72 72" xmlns="http://www.w3.org/2000/svg">${f}
+    <rect width="108" height="108" fill="${PAPER}"/>
+    <rect width="108" height="108" fill="${PAPER}" filter="url(#paper${id})"/>
+    <g filter="url(#ink${id})" opacity=".95">${s.yellow()}</g>
+    <g filter="url(#ink${id})" style="mix-blend-mode:multiply" opacity=".93">${s.blue()}</g>
+  </svg>`;
+}
+
+const VARIANTS = [
+  ['1A', 'light', '颗粒轻：边缘轻微起伏，油墨里有细碎白点'],
+  ['1A', 'heavy', '颗粒重：边缘更毛糙，没印满的地方更多'],
+  ['3A', 'light', '颗粒轻：黄块和蓝线叠印处会变深'],
+  ['3A', 'heavy', '颗粒重：最像真实的孔版印刷品'],
+];
+const root = document.getElementById('root');
+VARIANTS.forEach(([shape, level, sub]) => {
+  const v = document.createElement('div');
+  v.className = 'v';
+  const home = (scheme) => {
+    const cols = scheme === 'light' ? ['#5B8DEF', '#F06A5B'] : ['#3D5AA8', '#B24A3F'];
+    return `<div class="home ${scheme}"><div class="d" style="background:${cols[0]}"></div><div class="t">${iconSvg(shape, level)}</div><div class="d" style="background:${cols[1]}"></div><div class="t">${iconSvg(shape, level, scheme)}</div></div>`;
+  };
+  v.innerHTML = `
+    <h2>${SHAPES[shape].name}，${level === 'heavy' ? '重颗粒' : '轻颗粒'}</h2>
+    <p class="sub">${sub}</p>
+    <div class="row">
+      <div class="hero">${iconSvg(shape, level)}</div>
+      <div class="side">
+        <div class="masks"><div class="m sq">${iconSvg(shape, level)}</div><div class="m tear">${iconSvg(shape, level)}</div></div>
+        ${home('light')}
+        ${home('dark')}
+        <p class="cap">桌面上第 2 个是彩色图标（实际大小），第 4 个是主题图标</p>
+      </div>
+    </div>`;
+  root.appendChild(v);
+});
+</script>
+</body>
+</html>

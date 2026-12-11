@@ -113,8 +113,15 @@ object DocxTemplateMerger {
         var drawingId = base.entries().asSequence().filter { it.name.startsWith("word/") && it.name.endsWith(".xml") }.flatMap { entry ->
           read(base, entry.name).elements(WP, "docPr").asSequence().mapNotNull { it.getAttribute("id").toLongOrNull() }
         }.maxOrNull() ?: 0L
+        var firstGeneratedParagraph = true
         generatedDocument.elements(W, "body").single().children().filterNot { it.localName == "sectPr" }.forEach { node ->
           val copy = document.importNode(node, true) as Element
+          if (firstGeneratedParagraph && copy.namespaceURI == W && copy.localName == "p") {
+            val properties = copy.children().firstOrNull { it.localName == "pPr" }
+              ?: document.createElementNS(W, "w:pPr").also { copy.insertBefore(it, copy.firstChild) }
+            properties.appendChild(document.createElementNS(W, "w:pageBreakBefore"))
+            firstGeneratedParagraph = false
+          }
           if (copy.localName == "p" && copy.getElementsByTagNameNS(W, "pStyle").length == 0 && "Normal" in styleIds) {
             val properties = copy.children().firstOrNull { it.localName == "pPr" }
               ?: document.createElementNS(W, "w:pPr").also { copy.insertBefore(it, copy.firstChild) }

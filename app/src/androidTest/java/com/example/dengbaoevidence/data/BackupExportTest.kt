@@ -70,6 +70,7 @@ class BackupExportTest {
         extract("测试项目_项目1/测试项目_浏览包_$date.zip", browserFile)
         ZipFile(browserFile).use { browser ->
           assertNotNull(browser.getEntry("index.html"))
+          assertNotNull(browser.getEntry("tools.html"))
           val photo = browser.entries().asSequence().single { it.name.startsWith("originals/") }
           assertArrayEquals(original, browser.getInputStream(photo).use { it.readBytes() })
         }

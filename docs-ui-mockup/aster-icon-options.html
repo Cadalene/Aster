@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aster 图标方案：紫菀小花</title>
+<style>
+  :root {
+    --ink: #1B2340;
+    --muted: #5A5E70;
+    --page: #ECE8DF;
+    --card: #FFFDF8;
+    --font: "PingFang SC", "HarmonyOS Sans SC", "Noto Sans SC", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: var(--font); background: var(--page); color: var(--ink); line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  .doc { max-width: 1120px; margin: 0 auto; padding: 48px 24px 72px; }
+  header { max-width: 680px; margin-bottom: 36px; }
+  h1 { font-size: 28px; line-height: 1.25; margin-bottom: 8px; }
+  header p { color: var(--muted); font-size: 15px; }
+
+  .option { background: var(--card); border-radius: 24px; padding: 28px; margin-top: 24px; display: grid; grid-template-columns: 260px 1fr; gap: 32px; }
+  @media (max-width: 860px) { .option { grid-template-columns: 1fr; } }
+  .option h2 { font-size: 20px; margin-bottom: 6px; }
+  .option .desc { color: var(--muted); font-size: 14px; max-width: 34ch; }
+  .option .hero { margin-top: 20px; width: 200px; height: 200px; border-radius: 50%; overflow: hidden; box-shadow: 0 10px 24px -14px rgba(27,35,64,.55); }
+  .option .hero svg, .mask svg, .tiny svg { width: 100%; height: 100%; display: block; }
+
+  .row-title { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 10px; }
+  .masks { display: flex; gap: 22px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 26px; }
+  .mask { width: 112px; height: 112px; overflow: hidden; box-shadow: 0 6px 16px -10px rgba(27,35,64,.5); }
+  .mask.circle { border-radius: 50%; }
+  .mask.squircle { border-radius: 28%; }
+  .mask.tear { border-radius: 50% 50% 50% 14%; }
+  .mask.square { border-radius: 14%; }
+  .mask-label { font-size: 12px; color: var(--muted); text-align: center; margin-top: 6px; }
+
+  .homes { display: flex; gap: 16px; flex-wrap: wrap; }
+  .home { border-radius: 18px; padding: 16px 18px 12px; display: grid; grid-template-columns: repeat(4, 52px); gap: 14px 18px; }
+  .home.light { background: linear-gradient(160deg, #DCE6F2, #F1E4D6); }
+  .home.dark { background: linear-gradient(160deg, #1D2333, #3A2F45); }
+  .app { display: grid; justify-items: center; gap: 4px; font-size: 10.5px; }
+  .home.dark .app { color: #E9EAF0; }
+  .home.light .app { color: #2A2F40; }
+  .tiny { width: 48px; height: 48px; border-radius: 50%; overflow: hidden; }
+  .dummy { width: 48px; height: 48px; border-radius: 50%; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+</style>
+</head>
+<body>
+<main class="doc">
+  <header>
+    <h1>Aster 图标：紫菀小花，三种不对称构图</h1>
+    <p>三版都用 App 的纸张蓝配色，花心是暖黄色。每一版都展示了不同手机的裁切形状、桌面上的实际大小，以及 Android 13 以上「主题图标」开启后的单色效果（每组桌面的最后一个图标）。</p>
+  </header>
+  <div id="options"></div>
+</main>
+
+<script>
+/* ---------- 几何工具 ---------- */
+const PAPER = '#FBF6EC';
+const BLUE = '#2E43A8', BLUE_L = '#4F64C8', BLUE_D = '#202D70', BLUE_SOFT = '#9FAEE6';
+const YELLOW = '#F2B84B', YELLOW_D = '#D9962B';
+
+// 一片花瓣：从中心向外的水滴形。inner = 离花心的距离，len = 长度，w = 半宽
+function petal(cx, cy, angle, inner, len, w, fill, opacity = 1) {
+  const tip = inner + len;
+  // 圆头花瓣：靠近尖端的控制点向外撑开，尖端是圆弧而不是尖角
+  const d = `M0,${-inner} C${w * 0.9},${-inner - len * 0.12} ${w * 1.15},${-tip + w * 1.1} 0,${-tip} C${-w * 1.15},${-tip + w * 1.1} ${-w * 0.9},${-inner - len * 0.12} 0,${-inner} Z`;
+  return `<path d="${d}" fill="${fill}" fill-opacity="${opacity}" transform="translate(${cx} ${cy}) rotate(${angle})"/>`;
+}
+function center(cx, cy, r, dots = true) {
+  let s = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${YELLOW}"/>`;
+  if (dots) {
+    [[-0.35, -0.2], [0.25, -0.38], [0.38, 0.22], [-0.15, 0.4], [0.02, 0.0]].forEach(([dx, dy]) => {
+      s += `<circle cx="${(cx + dx * r).toFixed(2)}" cy="${(cy + dy * r).toFixed(2)}" r="${(r * 0.13).toFixed(2)}" fill="${YELLOW_D}"/>`;
+    });
+  }
+  return s;
+}
+// Android 自适应图标画布是 108×108，桌面只显示中间 72×72，各家裁切形状都在这块里。
+// 主体统一缩放到中心直径约 66 的安全区内，避免被圆形或水滴裁掉。
+function svg(body, bg = PAPER) {
+  return `<svg viewBox="18 18 72 72" xmlns="http://www.w3.org/2000/svg"><rect width="108" height="108" fill="${bg}"/><g transform="translate(54 54) scale(0.8) translate(-54 -54)">${body}</g></svg>`;
+}
+
+/* ---------- 方案 A：落瓣 ---------- */
+// 花心偏左上，花瓣角度和长度都不均匀，右下缺了一片，那片花瓣飘落在外面
+function optionA(mono = false) {
+  const cx = 49, cy = 50;
+  const c = (col) => mono ? '#FFFFFF' : col;
+  const petals = [
+    [-8, 22, 6.6, BLUE], [30, 19, 6.2, BLUE_L], [66, 24, 6.8, BLUE], [100, 20, 6.0, BLUE_D],
+    [178, 23, 6.6, BLUE], [214, 18, 6.0, BLUE_L], [250, 25, 7.0, BLUE], [290, 21, 6.4, BLUE_D], [326, 17, 5.8, BLUE_L],
+  ];
+  let b = petals.map(([a, len, w, col]) => petal(cx, cy, a, 6.5, len, w, c(col))).join('');
+  // 飘落的花瓣
+  b += petal(73, 74, 148, 0, 14, 5.4, c(BLUE_L), mono ? 1 : 0.9);
+  b += mono ? `<circle cx="${cx}" cy="${cy}" r="8" fill="#FFFFFF" fill-opacity=".55"/>` : center(cx, cy, 8.5);
+  return b;
+}
+
+/* ---------- 方案 B：带茎斜开 ---------- */
+// 花头偏左上并略微倾斜，一根弯茎带一片叶子伸向右下
+function optionB(mono = false) {
+  const cx = 46, cy = 44;
+  const c = (col) => mono ? '#FFFFFF' : col;
+  let b = '';
+  // 茎和叶
+  b += `<path d="M50,56 C54,66 60,74 70,82" fill="none" stroke="${c('#315C54')}" stroke-width="3.4" stroke-linecap="round"/>`;
+  b += `<path d="M59,71 C64,62 74,61 79,63 C75,70 67,74 59,71 Z" fill="${c('#4E8274')}"/>`;
+  const petals = [
+    [-30, 17, 5.6, BLUE_L], [4, 20, 6.0, BLUE], [38, 18, 5.8, BLUE_D], [74, 15, 5.4, BLUE_L],
+    [118, 13, 5.0, BLUE], [196, 16, 5.6, BLUE_D], [232, 21, 6.2, BLUE], [268, 19, 6.0, BLUE_L], [302, 22, 6.2, BLUE],
+  ];
+  b += petals.map(([a, len, w, col]) => petal(cx, cy, a, 5.5, len, w, c(col))).join('');
+  b += mono ? `<circle cx="${cx}" cy="${cy}" r="7" fill="#FFFFFF" fill-opacity=".55"/>` : center(cx, cy, 7.4);
+  return b;
+}
+
+/* ---------- 方案 C：一大一小 ---------- */
+// 大花偏左上，小花在右下，两朵错开，大小和颜色深浅不同
+function optionC(mono = false) {
+  const c = (col) => mono ? '#FFFFFF' : col;
+  let b = '';
+  // 小花（先画，被大花压住一点）
+  const sx = 74, sy = 75;
+  [[10, 10, 3.8], [62, 11, 4.0], [118, 9, 3.6], [170, 11, 4.0], [228, 10, 3.8], [290, 11, 4.0]].forEach(([a, len, w]) => {
+    b += petal(sx, sy, a, 3.6, len, w, c(BLUE_SOFT), mono ? 0.7 : 1);
+  });
+  b += mono ? `<circle cx="${sx}" cy="${sy}" r="3.8" fill="#FFFFFF" fill-opacity=".5"/>` : center(sx, sy, 4.2, false);
+  // 大花
+  const cx = 46, cy = 46;
+  const petals = [
+    [-12, 20, 6.2, BLUE], [26, 23, 6.6, BLUE_D], [62, 18, 5.8, BLUE_L], [104, 21, 6.2, BLUE],
+    [150, 17, 5.6, BLUE_L], [188, 22, 6.4, BLUE_D], [228, 19, 6.0, BLUE], [266, 24, 6.8, BLUE_L], [308, 20, 6.2, BLUE],
+  ];
+  b += petals.map(([a, len, w, col]) => petal(cx, cy, a, 6, len, w, c(col))).join('');
+  b += mono ? `<circle cx="${cx}" cy="${cy}" r="7.6" fill="#FFFFFF" fill-opacity=".55"/>` : center(cx, cy, 8);
+  return b;
+}
+
+const OPTIONS = [
+  { name: '方案 A：落瓣', fn: optionA, desc: '花心偏向左上，花瓣长短、间距都不一样。右下少了一片，那片花瓣飘落在旁边，有一点「刚被风吹过」的轻松感。' },
+  { name: '方案 B：带茎斜开', fn: optionB, desc: '花朵偏左上，一根弯茎带着一片叶子伸向右下，整体是一条斜线。最像一朵真实的花，也最有生活气息。' },
+  { name: '方案 C：一大一小', fn: optionC, desc: '一朵大花和一朵浅蓝小花错落摆放，大小、深浅形成对比，像两朵挨着开的紫菀，画面最饱满。' },
+];
+
+/* ---------- 渲染 ---------- */
+const MONO_BG = { light: '#D7DEF5', dark: '#2F3757' };
+function monoSvg(fn, scheme) {
+  // 主题图标：系统用单色图层，前景着色、底色随壁纸
+  const fg = scheme === 'light' ? '#22306E' : '#C9D3FF';
+  return svg(`<g style="filter:none">${fn(true).replaceAll('#FFFFFF', fg)}</g>`, MONO_BG[scheme]);
+}
+function dummy(color) { return `<div class="dummy" style="background:${color}"></div>`; }
+
+const root = document.getElementById('options');
+OPTIONS.forEach(o => {
+  const s = svg(o.fn());
+  const el = document.createElement('section');
+  el.className = 'option';
+  const homeApps = (scheme) => {
+    const others = scheme === 'light'
+      ? ['#5B8DEF', '#F06A5B', '#45B36B', '#F4B740', '#8E6CE0', '#3BB7C9']
+      : ['#3D5AA8', '#B24A3F', '#2F7D4C', '#B5862E', '#634A9E', '#2A808D'];
+    const names = ['相机', '日历', '微信', '备忘录', '相册', '设置'];
+    let h = '';
+    others.forEach((c, i) => {
+      if (i === 2) h += `<div class="app"><div class="tiny">${s}</div><span>Aster</span></div>`;
+      h += `<div class="app">${dummy(c)}<span>${names[i]}</span></div>`;
+    });
+    h += `<div class="app"><div class="tiny">${monoSvg(o.fn, scheme)}</div><span>Aster</span></div>`;
+    return h;
+  };
+  el.innerHTML = `
+    <div>
+      <h2>${o.name}</h2>
+      <p class="desc">${o.desc}</p>
+      <div class="hero">${s}</div>
+    </div>
+    <div>
+      <p class="row-title">不同手机的裁切形状</p>
+      <div class="masks">
+        <div><div class="mask circle">${s}</div><div class="mask-label">圆形</div></div>
+        <div><div class="mask squircle">${s}</div><div class="mask-label">圆角方形</div></div>
+        <div><div class="mask tear">${s}</div><div class="mask-label">水滴</div></div>
+        <div><div class="mask square">${s}</div><div class="mask-label">小圆角方形</div></div>
+      </div>
+      <p class="row-title">桌面实际大小（第 3 个是 Aster，最后一个是主题图标）</p>
+      <div class="homes">
+        <div class="home light">${homeApps('light')}</div>
+        <div class="home dark">${homeApps('dark')}</div>
+      </div>
+    </div>`;
+  root.appendChild(el);
+});
+</script>
+</body>
+</html>

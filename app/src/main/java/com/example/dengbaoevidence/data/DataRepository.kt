@@ -2,6 +2,13 @@ package com.example.dengbaoevidence.data
 
 import androidx.room.withTransaction
 import java.io.File
+import java.text.Normalizer
+import java.util.Locale
+import java.util.UUID
+import java.util.zip.ZipFile
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -16,10 +23,21 @@ data class PhotoCleanupResult(
   val failedFileCount: Int,
 )
 
+data class ProjectSupplementPlan(
+  val project: ProjectEntity,
+  val devices: List<DeviceAdditions>,
+) {
+  val itemCount: Int get() = devices.sumOf { it.items.size }
+
+  data class DeviceAdditions(val device: DeviceEntity, val items: List<TemplateItemEntity>)
+}
+
 class DataRepository(
   private val database: EvidenceDatabase,
   private val dao: EvidenceDao = database.evidenceDao(),
 ) {
+  private val projectImportMutex = Mutex()
+
   fun observeProjects(): Flow<List<ProjectSummary>> = dao.observeProjects()
 
   suspend fun getProjectSummariesSnapshot(): List<ProjectSummary> = database.withTransaction { dao.getProjectSummaries() }
@@ -46,11 +64,11 @@ class DataRepository(
   suspend fun createDeviceType(name: String, copyFromTemplateId: Long? = null): Long = database.withTransaction {
     val trimmedName = name.trim()
     require(trimmedName.isNotEmpty()) { "设备类型名称不能为空" }
-    check(trimmedName != PROJECT_OVERVIEW_TYPE_NAME) { "“项目整体情况”是系统保留模板" }
+    check(trimmedName !in SYSTEM_TEMPLATES) { "“$trimmedName”是系统保留模板" }
     check(dao.findDeviceType(trimmedName) == null) { "设备类型已存在" }
     val sourceItems = copyFromTemplateId?.let { sourceId ->
       requireNotNull(dao.getDeviceType(sourceId)) { "复制源模板不存在" }.also {
-        check(!it.template.isSystemTemplate) { "不能复制固定的“项目整体情况”模板" }
+        check(!it.template.isSystemTemplate) { "不能复制固定模板" }
       }.items
     }
     val templateId = dao.insertDeviceType(
@@ -89,9 +107,9 @@ class DataRepository(
   suspend fun renameDeviceType(templateId: Long, name: String) = database.withTransaction {
     val trimmedName = name.trim()
     require(trimmedName.isNotEmpty()) { "设备类型名称不能为空" }
-    check(trimmedName != PROJECT_OVERVIEW_TYPE_NAME) { "“项目整体情况”是系统保留模板" }
+    check(trimmedName !in SYSTEM_TEMPLATES) { "“$trimmedName”是系统保留模板" }
     val current = requireNotNull(dao.getDeviceType(templateId)) { "设备类型不存在" }
-    check(!current.template.isSystemTemplate) { "“项目整体情况”是固定模板，不能修改名称" }
+    check(!current.template.isSystemTemplate) { "固定模板不能修改名称" }
     check(current.template.name == trimmedName || dao.findDeviceType(trimmedName) == null) { "设备类型已存在" }
     check(dao.updateDeviceTypeName(templateId, trimmedName) == 1) { "设备类型不存在" }
   }
@@ -103,7 +121,7 @@ class DataRepository(
       "设备类型顺序数据不完整"
     }
     val systemTemplateIds = templates.filter { it.template.isSystemTemplate }.map { it.template.id }
-    check(orderedTemplateIds.take(systemTemplateIds.size) == systemTemplateIds) { "固定的“项目整体情况”模板必须保持在列表顶部" }
+    check(orderedTemplateIds.take(systemTemplateIds.size) == systemTemplateIds) { "固定模板必须保持在列表顶部" }
     orderedTemplateIds.forEachIndexed { index, templateId ->
       check(dao.updateDeviceTypeOrder(templateId, index) == 1) { "设备类型不存在" }
     }
@@ -111,7 +129,7 @@ class DataRepository(
 
   suspend fun deleteDeviceType(templateId: Long) = database.withTransaction {
     val template = requireNotNull(dao.getDeviceType(templateId)) { "设备类型不存在" }
-    check(!template.template.isSystemTemplate) { "“项目整体情况”是固定模板，不能删除" }
+    check(!template.template.isSystemTemplate) { "固定模板不能删除" }
     check(dao.deviceTypeCount() > 1) { "至少需要保留一个设备类型" }
     check(dao.deleteDeviceType(templateId) == 1) { "设备类型删除失败" }
   }
@@ -121,7 +139,7 @@ class DataRepository(
     require(trimmedName.isNotEmpty()) { "取证项名称不能为空" }
     check(trimmedName != OTHER_ITEM_NAME) { "“其他”是模板保留项" }
     val template = requireNotNull(dao.getDeviceType(templateId)) { "设备类型不存在" }
-    check(template.items.none { it.name == trimmedName }) { "取证项名称已存在" }
+    check(template.items.none { sameEvidenceName(it.name, trimmedName) }) { "取证项名称已存在" }
     val otherItem = requireNotNull(template.items.firstOrNull { it.name == OTHER_ITEM_NAME }) { "模板缺少“其他”保留项" }
     val newOrder = otherItem.displayOrder
     dao.shiftTemplateItemOrders(templateId, newOrder)
@@ -155,7 +173,7 @@ class DataRepository(
         isKeyScreenshot == current.isKeyScreenshot && wordOrder == current.wordOrder) { "“其他”的名称、顺序和关键截图属性不可修改" }
     }
     val template = requireNotNull(dao.getDeviceType(current.templateId)) { "设备类型不存在" }
-    check(template.items.none { it.id != itemId && it.name == trimmedName }) { "取证项名称已存在" }
+    check(template.items.none { it.id != itemId && sameEvidenceName(it.name, trimmedName) }) { "取证项名称已存在" }
     check(dao.updateTemplateItem(itemId, trimmedName, displayOrder, isKeyScreenshot, wordOrder, verificationMethod) == 1) { "取证项不存在" }
   }
 
@@ -223,7 +241,7 @@ class DataRepository(
     packageData: TemplateTransferPackage,
     conflictStrategy: TemplateConflictStrategy,
   ): TemplateImportResult = database.withTransaction {
-    ensureProjectOverviewTemplate()
+    ensureSystemTemplates()
     val existingTemplates = dao.getDeviceTypes().associateBy { it.template.name }.toMutableMap()
     val usedNames = existingTemplates.keys.toMutableSet()
     var nextSortOrder = dao.maxDeviceTypeOrder() + 1
@@ -305,18 +323,20 @@ class DataRepository(
   }
 
   suspend fun ensureDefaultTemplates() {
-    database.withTransaction {
-      ensureProjectOverviewTemplate()
-    }
+    database.withTransaction { ensureSystemTemplates() }
   }
 
-  suspend fun createProject(name: String): Long = database.withTransaction {
+  suspend fun createProject(name: String, sLevel: Int = 2, aLevel: Int = 2): Long = database.withTransaction {
     val trimmedName = name.trim()
     require(trimmedName.isNotEmpty()) { "项目名称不能为空" }
+    require(sLevel in 2..3 && aLevel in 2..3) { "S 和 A 等级只能选择 2 或 3" }
     check(!dao.projectNameExists(trimmedName)) { "项目名称已存在，请使用其他名称" }
-    val overviewTemplate = ensureProjectOverviewTemplate()
+    val overviewTemplate = ensureSystemTemplate(PROJECT_OVERVIEW_TYPE_NAME, PROJECT_OVERVIEW_SYSTEM_KEY)
+    check(overviewTemplate.items.map { normalizedEvidenceName(it.name) }.distinct().size == overviewTemplate.items.size) {
+      "项目整体情况模板中存在重复取证项名称，请先整理模板"
+    }
     val now = System.currentTimeMillis()
-    val projectId = dao.insertProject(ProjectEntity(name = trimmedName, createdAt = now))
+    val projectId = dao.insertProject(ProjectEntity(name = trimmedName, createdAt = now, sLevel = sLevel, aLevel = aLevel))
     val deviceId = dao.insertDevice(
       DeviceEntity(
         projectId = projectId,
@@ -351,6 +371,67 @@ class DataRepository(
     check(dao.updateProjectName(projectId, trimmedName) == 1) { "项目不存在" }
   }
 
+  suspend fun updateProjectDetails(projectId: Long, name: String, sLevel: Int, aLevel: Int) = database.withTransaction {
+    val trimmedName = name.trim()
+    require(trimmedName.isNotEmpty()) { "项目名称不能为空" }
+    require(sLevel in 2..3 && aLevel in 2..3) { "S 和 A 等级只能选择 2 或 3" }
+    val current = requireNotNull(dao.getProject(projectId)) { "项目不存在" }
+    check(current.name == trimmedName || !dao.projectNameExists(trimmedName, projectId)) { "项目名称已存在，请使用其他名称" }
+    check(dao.updateProjectDetails(projectId, trimmedName, sLevel, aLevel) == 1) { "项目不存在" }
+  }
+
+  suspend fun previewProjectSupplements(projectId: Long): ProjectSupplementPlan =
+    database.withTransaction { buildProjectSupplementPlan(projectId) }
+
+  suspend fun applyProjectSupplements(preview: ProjectSupplementPlan): Int = database.withTransaction {
+    val current = buildProjectSupplementPlan(preview.project.id)
+    check(current == preview) { "项目、设备或模板已变化，请重新预览补齐取证项" }
+    val now = System.currentTimeMillis()
+    for ((device, items) in current.devices) {
+      val startOrder = dao.maxEvidenceItemOrder(device.id) + 1
+      dao.insertEvidenceItems(items.mapIndexed { index, item ->
+        item.toEvidenceItem(device.id, now, displayOrder = startOrder + index)
+      })
+    }
+    current.itemCount
+  }
+
+  private suspend fun buildProjectSupplementPlan(projectId: Long): ProjectSupplementPlan {
+    val project = requireNotNull(dao.getProject(projectId)) { "项目不存在" }
+    val supplements = projectSupplementItems(project)
+    if (supplements.isEmpty()) return ProjectSupplementPlan(project, emptyList())
+    val devices = dao.getDevices(projectId).sortedBy { it.device.id }.mapNotNull { current ->
+      if (sameEvidenceName(current.device.typeName, PROJECT_OVERVIEW_TYPE_NAME)) return@mapNotNull null
+      val additions = missingSupplementItems(supplements, current.items.map { it.item.name })
+      additions.takeIf { it.isNotEmpty() }?.let { ProjectSupplementPlan.DeviceAdditions(current.device, it) }
+    }
+    return ProjectSupplementPlan(project, devices)
+  }
+
+  private suspend fun projectSupplementItems(project: ProjectEntity): List<TemplateItemEntity> = buildList {
+    if (project.sLevel == 3) addAll(ensureSystemTemplate(S3_TEMPLATE_NAME, S3_SYSTEM_KEY).items.sortedBy { it.displayOrder })
+    if (project.aLevel == 3) addAll(ensureSystemTemplate(A3_TEMPLATE_NAME, A3_SYSTEM_KEY).items.sortedBy { it.displayOrder })
+  }
+
+  private fun missingSupplementItems(supplements: List<TemplateItemEntity>, existingNames: List<String>): List<TemplateItemEntity> {
+    val names = existingNames.mapTo(mutableSetOf(), ::normalizedEvidenceName)
+    names += normalizedEvidenceName(OTHER_ITEM_NAME)
+    return supplements.filter { names.add(normalizedEvidenceName(it.name)) }
+  }
+
+  private fun TemplateItemEntity.toEvidenceItem(deviceId: Long, now: Long, displayOrder: Int = this.displayOrder) =
+    EvidenceItemEntity(
+      deviceId = deviceId,
+      name = name,
+      displayOrder = displayOrder,
+      isKeyScreenshot = isKeyScreenshot,
+      wordOrder = wordOrder,
+      excludedFromProgress = excludedFromProgress,
+      isTemporary = false,
+      verificationMethod = verificationMethod,
+      updatedAt = now,
+    )
+
   suspend fun deleteProject(projectId: Long): PhotoCleanupResult {
     val photoPaths = database.withTransaction {
       requireNotNull(dao.getProject(projectId)) { "项目不存在" }
@@ -366,39 +447,40 @@ class DataRepository(
 
   suspend fun createDevice(projectId: Long, name: String, templateId: Long): Long =
     database.withTransaction {
+      val trimmedName = name.trim()
+      require(trimmedName.isNotEmpty()) { "设备名称不能为空" }
+      val project = requireNotNull(dao.getProject(projectId)) { "项目不存在" }
+      check(dao.getDevices(projectId).none { sameEvidenceName(it.device.name, trimmedName) }) { "此项目已有同名设备" }
       val template = requireNotNull(dao.getDeviceType(templateId)) { "设备类型不存在" }
-      check(!template.template.isSystemTemplate) { "“项目整体情况”只能在创建项目时自动添加" }
+      check(!template.template.isSystemTemplate) { "固定模板由系统自动应用" }
+      check(template.items.map { normalizedEvidenceName(it.name) }.distinct().size == template.items.size) {
+        "设备类型模板中存在重复取证项名称，请先整理模板"
+      }
       val now = System.currentTimeMillis()
+      val additions = missingSupplementItems(projectSupplementItems(project), template.items.map { it.name })
+      val items = if (additions.isEmpty()) template.items else {
+        val (other, base) = template.items.sortedBy { it.displayOrder }.partition { it.name == OTHER_ITEM_NAME }
+        (base + additions + other).mapIndexed { index, item -> item.copy(displayOrder = index) }
+      }
       val deviceId = dao.insertDevice(
         DeviceEntity(
           projectId = projectId,
-          name = name.trim(),
+          name = trimmedName,
           typeName = template.template.name,
           createdAt = now,
         ),
       )
-      dao.insertEvidenceItems(
-        template.items.map { source ->
-          EvidenceItemEntity(
-            deviceId = deviceId,
-            name = source.name,
-            displayOrder = source.displayOrder,
-            isKeyScreenshot = source.isKeyScreenshot,
-            wordOrder = source.wordOrder,
-            excludedFromProgress = source.excludedFromProgress,
-            isTemporary = false,
-            verificationMethod = source.verificationMethod,
-            updatedAt = now,
-          )
-        },
-      )
+      dao.insertEvidenceItems(items.map { it.toEvidenceItem(deviceId, now) })
       deviceId
     }
 
   suspend fun renameDevice(deviceId: Long, name: String) = database.withTransaction {
     val trimmedName = name.trim()
     require(trimmedName.isNotEmpty()) { "设备名称不能为空" }
-    requireNotNull(dao.getDevice(deviceId)) { "设备不存在" }
+    val current = requireNotNull(dao.getDevice(deviceId)) { "设备不存在" }
+    check(dao.getDevices(current.projectId).none { it.device.id != deviceId && sameEvidenceName(it.device.name, trimmedName) }) {
+      "此项目已有同名设备"
+    }
     check(dao.updateDeviceName(deviceId, trimmedName) == 1) { "设备不存在" }
   }
 
@@ -417,12 +499,16 @@ class DataRepository(
     return deletePhotoFiles(photoPaths)
   }
 
-  suspend fun addTemporaryEvidenceItem(deviceId: Long, name: String): Long {
+  suspend fun addTemporaryEvidenceItem(deviceId: Long, name: String): Long = database.withTransaction {
+    val trimmedName = name.trim()
+    require(trimmedName.isNotEmpty()) { "取证项名称不能为空" }
+    val current = requireNotNull(dao.getDeviceWithItems(deviceId)) { "设备不存在" }
+    check(current.items.none { sameEvidenceName(it.item.name, trimmedName) }) { "此设备已有同名取证项" }
     val nextOrder = dao.maxEvidenceItemOrder(deviceId) + 1
-    return dao.insertEvidenceItem(
+    dao.insertEvidenceItem(
       EvidenceItemEntity(
         deviceId = deviceId,
-        name = name.trim(),
+        name = trimmedName,
         displayOrder = nextOrder,
         isKeyScreenshot = false,
         wordOrder = null,
@@ -488,22 +574,169 @@ class DataRepository(
     PhotoCleanupResult(photoCount = paths.size, failedFileCount = failedFileCount)
   }
 
-  private suspend fun ensureProjectOverviewTemplate(): DeviceTypeWithItems {
-    dao.findSystemDeviceType(PROJECT_OVERVIEW_SYSTEM_KEY)?.let { return it }
-    dao.findDeviceType(PROJECT_OVERVIEW_TYPE_NAME)?.let { existing ->
-      check(dao.markSystemTemplate(existing.id, PROJECT_OVERVIEW_SYSTEM_KEY) == 1) { "初始化“项目整体情况”模板失败" }
+  suspend fun previewProjectImport(projectId: Long, archive: ProjectImportArchive, selectedDeviceIds: Set<Long>): ProjectImportPlan =
+    database.withTransaction {
+      requireNotNull(dao.getProject(projectId)) { "项目不存在" }
+      val selected = selectedImportArchive(archive, selectedDeviceIds)
+      ProjectImportPlanner.build(projectId, selected, dao.getDevices(projectId))
+    }
+
+  suspend fun importProjectPackage(
+    archive: ProjectImportArchive,
+    reviewedPlan: ProjectImportPlan,
+    mode: ProjectImportMode,
+    useIncomingConclusions: Set<SourceItemKey>,
+    originalsDirectory: File,
+    beforeCommit: () -> Unit = {},
+  ): ProjectImportResult = projectImportMutex.withLock {
+    withContext(Dispatchers.IO) {
+      // A private, validated package is re-read before any persistent data is written.
+      check(ProjectPackageImporter.read(archive.file) == archive) { "导入文件已变化，请重新选择文件" }
+      val selected = selectedImportArchive(archive, reviewedPlan.devices.map { it.sourceDevice.id }.toSet())
+      val importDirectory = File(originalsDirectory, "import_${UUID.randomUUID()}")
+      val stagedPhotos = mutableMapOf<SourcePhotoKey, File>()
+      val photoKeys = reviewedPlan.photosToImport.toSet()
+      var committed = false
+      try {
+        if (reviewedPlan.photosToImport.isNotEmpty()) {
+          check(importDirectory.mkdirs()) { "无法创建导入照片目录" }
+          ZipFile(archive.file).use { zip ->
+            selected.devices.forEach { device -> device.items.forEach { item -> item.photos.forEach { photo ->
+              val key = SourcePhotoKey(device.id, item.id, photo.id)
+              if (key in photoKeys) {
+                val output = File(importDirectory, "${photo.id}.${photo.extension}")
+                zip.getInputStream(requireNotNull(zip.getEntry(photo.entryName))).use { input ->
+                  output.outputStream().use { fileOutput ->
+                    val buffered = fileOutput.buffered()
+                    input.copyTo(buffered)
+                    buffered.flush()
+                    fileOutput.fd.sync()
+                  }
+                }
+                check(output.length() == photo.fileSize && ProjectPackageImporter.sha256(output) == photo.sha256) {
+                  "导入照片校验失败，未修改原有数据"
+                }
+                output.setLastModified(photo.createdAt)
+                stagedPhotos[key] = output
+              }
+            } } }
+          }
+        }
+        // Finish the transaction even if the UI is closed during commit. Cleanup must never delete committed photos.
+        withContext(NonCancellable) {
+          val result = database.withTransaction {
+            requireNotNull(dao.getProject(reviewedPlan.projectId)) { "项目不存在" }
+            val current = dao.getDevices(reviewedPlan.projectId)
+            val plan = ProjectImportPlanner.build(reviewedPlan.projectId, selected, current)
+            check(plan == reviewedPlan) { "本机数据已变化，请重新预览后导入" }
+            val validConflictKeys = plan.conflicts.map { SourceItemKey(it.sourceDeviceId, it.sourceItemId) }.toSet()
+            require(validConflictKeys.containsAll(useIncomingConclusions)) { "结论选择已失效，请重新预览" }
+            val localItems = current.flatMap { it.items }.associateBy { it.item.id }
+            val destinationDevices = plan.devices.associate { action ->
+              action.sourceDevice.id to (action.targetDeviceId ?: dao.insertDevice(DeviceEntity(
+                projectId = plan.projectId, name = action.targetName, typeName = action.sourceDevice.typeName,
+                createdAt = action.sourceDevice.createdAt, requiresEvidence = action.sourceDevice.requiresEvidence,
+              )))
+            }
+            var addedItems = 0
+            var addedPhotos = 0
+            var addedNotes = 0
+            var updatedConclusions = 0
+            val nextItemOrders = destinationDevices.values.associateWith { dao.maxEvidenceItemOrder(it) + 1 }.toMutableMap()
+            plan.items.forEach { action ->
+              val source = action.sourceItem
+              val local = action.targetItemId?.let { localItems.getValue(it) }
+              val deviceId = destinationDevices.getValue(action.sourceDeviceId)
+              val isNewDevice = plan.devices.single { it.sourceDevice.id == action.sourceDeviceId }.targetDeviceId == null
+              val note = appendImportedNote(local?.item?.note.orEmpty(), source.note)
+              val useIncoming = mode == ProjectImportMode.COMPLETE && (local == null ||
+                (local.photos.isEmpty() && local.item.note.isBlank()) ||
+                SourceItemKey(action.sourceDeviceId, source.id) in useIncomingConclusions)
+              val conclusion = if (useIncoming) source.conclusion else local?.item?.conclusion ?: EvidenceConclusion.COMPLIANT
+              val now = System.currentTimeMillis()
+              val itemId = action.targetItemId ?: dao.insertEvidenceItem(EvidenceItemEntity(
+                deviceId = deviceId, name = action.targetName,
+                displayOrder = if (isNewDevice) source.displayOrder else nextItemOrders.getValue(deviceId).also { nextItemOrders[deviceId] = it + 1 },
+                isKeyScreenshot = source.isKeyScreenshot, wordOrder = source.wordOrder,
+                excludedFromProgress = source.excludedFromProgress, isTemporary = if (isNewDevice) source.isTemporary else true,
+                isCompliant = conclusion != EvidenceConclusion.NON_COMPLIANT,
+                isNotApplicable = conclusion == EvidenceConclusion.NOT_APPLICABLE,
+                note = note, verificationMethod = source.verificationMethod, updatedAt = now,
+              )).also { addedItems++ }
+              if (note != local?.item?.note.orEmpty()) {
+                addedNotes++
+                if (local != null) check(dao.updateNote(itemId, note, now) == 1)
+              }
+              if (local != null && conclusion != local.item.conclusion) {
+                check(dao.updateConclusion(itemId, conclusion != EvidenceConclusion.NON_COMPLIANT,
+                  conclusion == EvidenceConclusion.NOT_APPLICABLE, now) == 1)
+                updatedConclusions++
+              }
+              var photoOrder = dao.maxPhotoOrder(itemId) + 1
+              source.photos.sortedBy { it.sortOrder }.forEach { photo ->
+                stagedPhotos[SourcePhotoKey(action.sourceDeviceId, source.id, photo.id)]?.let { file ->
+                  dao.insertPhoto(PhotoEntity(evidenceItemId = itemId, path = file.absolutePath,
+                    createdAt = photo.createdAt, sortOrder = photoOrder++, sha256 = photo.sha256))
+                  addedPhotos++
+                }
+              }
+            }
+            beforeCommit()
+            ProjectImportResult(plan.devices.count { it.targetDeviceId == null }, plan.devices.count { it.targetDeviceId != null },
+              addedItems, addedPhotos, plan.duplicatePhotoCount, addedNotes, updatedConclusions)
+          }
+          committed = true
+          result
+        }
+      } finally {
+        if (!committed) withContext(NonCancellable) { importDirectory.deleteRecursively() }
+      }
+    }
+  }
+
+  private fun selectedImportArchive(archive: ProjectImportArchive, ids: Set<Long>): ProjectImportArchive {
+    require(ids.isNotEmpty() && archive.devices.map { it.id }.toSet().containsAll(ids)) { "请至少选择一台有效设备" }
+    return archive.copy(devices = archive.devices.filter { it.id in ids })
+  }
+
+  suspend fun cleanupOrphanedProjectImports(originalsDirectory: File) = projectImportMutex.withLock {
+    withContext(Dispatchers.IO) {
+      val referenced = database.withTransaction { dao.getAllPhotoPaths().map { File(it).canonicalPath }.toSet() }
+      originalsDirectory.listFiles().orEmpty()
+        .filter { it.isDirectory && it.name.matches(Regex("import_[0-9a-fA-F-]{36}")) }
+        .forEach { directory ->
+          directory.walkTopDown().filter { it.isFile && it.canonicalPath !in referenced }.forEach { it.delete() }
+          if (directory.walkTopDown().none { it.isFile }) directory.deleteRecursively()
+        }
+    }
+  }
+
+  private fun normalizedEvidenceName(value: String): String =
+    Normalizer.normalize(value.trim(), Normalizer.Form.NFC).lowercase(Locale.ROOT)
+
+  private fun sameEvidenceName(first: String, second: String): Boolean =
+    normalizedEvidenceName(first) == normalizedEvidenceName(second)
+
+  private suspend fun ensureSystemTemplates() {
+    SYSTEM_TEMPLATES.forEach { (name, key) -> ensureSystemTemplate(name, key) }
+  }
+
+  private suspend fun ensureSystemTemplate(name: String, key: String): DeviceTypeWithItems {
+    dao.findSystemDeviceType(key)?.let { return it }
+    dao.findDeviceType(name)?.let { existing ->
+      check(dao.markSystemTemplate(existing.id, key) == 1) { "初始化“$name”模板失败" }
       return requireNotNull(dao.getDeviceType(existing.id))
     }
     val templateId = dao.insertDeviceType(
       DeviceTypeTemplateEntity(
-        name = PROJECT_OVERVIEW_TYPE_NAME,
+        name = name,
         createdAt = System.currentTimeMillis(),
         sortOrder = 0,
         isSystemTemplate = true,
-        systemKey = PROJECT_OVERVIEW_SYSTEM_KEY,
+        systemKey = key,
       ),
     )
-    check(templateId > 0) { "初始化“项目整体情况”模板失败" }
+    check(templateId > 0) { "初始化“$name”模板失败" }
     dao.insertTemplateItem(
       TemplateItemEntity(
         templateId = templateId,
@@ -527,6 +760,15 @@ class DataRepository(
     const val PROJECT_OVERVIEW_TYPE_NAME = "项目整体情况"
     const val PROJECT_OVERVIEW_DEVICE_NAME = "项目整体情况"
     const val PROJECT_OVERVIEW_SYSTEM_KEY = "project_overview"
+    const val S3_TEMPLATE_NAME = "S3 附加取证项"
+    const val A3_TEMPLATE_NAME = "A3 附加取证项"
+    const val S3_SYSTEM_KEY = "supplement_s3"
+    const val A3_SYSTEM_KEY = "supplement_a3"
+    val SYSTEM_TEMPLATES = linkedMapOf(
+      PROJECT_OVERVIEW_TYPE_NAME to PROJECT_OVERVIEW_SYSTEM_KEY,
+      S3_TEMPLATE_NAME to S3_SYSTEM_KEY,
+      A3_TEMPLATE_NAME to A3_SYSTEM_KEY,
+    )
 
     val DEFAULT_TEMPLATE_SPECS: List<DefaultTemplateSpec> by lazy {
       listOf(DefaultTemplateSpec(DEFAULT_TYPE_NAME, FIREWALL_ITEMS)) + parseTemplateSpecs(DEFAULT_TEMPLATE_TEXT)

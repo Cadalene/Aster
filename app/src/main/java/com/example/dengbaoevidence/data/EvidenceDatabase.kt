@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     EvidenceItemEntity::class,
     PhotoEntity::class,
   ],
-  version = 6,
+  version = 7,
   exportSchema = false,
 )
 abstract class EvidenceDatabase : RoomDatabase() {
@@ -31,7 +31,7 @@ abstract class EvidenceDatabase : RoomDatabase() {
           context.applicationContext,
           EvidenceDatabase::class.java,
           "evidence.db",
-        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { instance = it }
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { instance = it }
       }
 
     private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -63,6 +63,13 @@ abstract class EvidenceDatabase : RoomDatabase() {
       override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE template_items ADD COLUMN verificationMethod TEXT NOT NULL DEFAULT ''")
         db.execSQL("ALTER TABLE evidence_items ADD COLUMN verificationMethod TEXT NOT NULL DEFAULT ''")
+      }
+    }
+
+    internal val MIGRATION_6_7 = object : Migration(6, 7) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE projects ADD COLUMN sLevel INTEGER NOT NULL DEFAULT 2")
+        db.execSQL("ALTER TABLE projects ADD COLUMN aLevel INTEGER NOT NULL DEFAULT 2")
       }
     }
   }

@@ -13,6 +13,8 @@ data class ProjectEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
   val name: String,
   val createdAt: Long,
+  @ColumnInfo(defaultValue = "2") val sLevel: Int = 2,
+  @ColumnInfo(defaultValue = "2") val aLevel: Int = 2,
 )
 
 @Entity(
@@ -155,6 +157,7 @@ data class EvidenceItemWithPhotos(
   @Relation(parentColumn = "id", entityColumn = "evidenceItemId")
   val photos: List<PhotoEntity>,
 ) {
+  val orderedPhotos: List<PhotoEntity> get() = photos.sortedWith(compareBy(PhotoEntity::sortOrder, PhotoEntity::id))
   val isRecorded: Boolean get() = item.isNotApplicable || item.note.isNotBlank() || photos.isNotEmpty()
 }
 

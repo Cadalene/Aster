@@ -4,72 +4,81 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.dengbaoevidence.data.AppSettings
-import com.example.dengbaoevidence.data.WordTemplateStore
-import com.example.dengbaoevidence.data.BackupSpaceMonitor.Companion.formatBytes
-import com.example.dengbaoevidence.data.persistExportDirectory
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.dengbaoevidence.data.AppSettings
+import com.example.dengbaoevidence.data.BackupSpaceMonitor.Companion.formatBytes
 import com.example.dengbaoevidence.data.TemplateConflictStrategy
 import com.example.dengbaoevidence.data.TemplateImportPreview
+import com.example.dengbaoevidence.data.WordTemplateStore
+import com.example.dengbaoevidence.data.persistExportDirectory
 import com.example.dengbaoevidence.theme.AppAppearance
+import com.example.dengbaoevidence.theme.ClassicEvidenceColors
 import com.example.dengbaoevidence.theme.LocalEvidenceColors
+import com.example.dengbaoevidence.theme.LocalSpacing
+import com.example.dengbaoevidence.theme.PaperBlueEvidenceColors
 import java.io.File
 
 private val SettingsPageBackground: Color
   @Composable get() = MaterialTheme.colorScheme.background
-private val SettingsCardShape: Shape
-  @Composable get() = MaterialTheme.shapes.large
 
 private data class PendingTemplateImport(val uri: Uri, val preview: TemplateImportPreview)
+
+private const val ASTER_PROJECT_ADDRESS = "github.com/Cadalene/Aster"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,8 +89,17 @@ fun SettingsScreen(
   onBack: () -> Unit,
   onOpenEvidence: () -> Unit,
   onOpenTemplates: () -> Unit,
+  onOpenFeatureGuide: () -> Unit,
 ) {
   val context = LocalContext.current
+  val uriHandler = LocalUriHandler.current
+  fun openProjectLink(path: String = "") {
+    try {
+      uriHandler.openUri("https://$ASTER_PROJECT_ADDRESS$path")
+    } catch (_: IllegalArgumentException) {
+      android.widget.Toast.makeText(context, "无法打开网页，请检查是否已安装浏览器", android.widget.Toast.LENGTH_SHORT).show()
+    }
+  }
   val appVersion = remember(context) {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "未知"
   }
@@ -93,6 +111,7 @@ fun SettingsScreen(
   val wordTemplateRevision by viewModel.wordTemplateRevision.collectAsStateWithLifecycle()
   val wordTemplateName = remember(wordTemplateRevision) { WordTemplateStore.name(context) }
   var showRemoveWordTemplate by rememberSaveable { mutableStateOf(false) }
+  var showStorageInfo by rememberSaveable { mutableStateOf(false) }
   val exportingTemplates = exportState?.kind == ExportKind.TEMPLATES
   val backingUp = exportState?.kind == ExportKind.BACKUP
   val exportBusy = exportState != null || backupPreflight != null || wordTemplateBusy
@@ -151,15 +170,7 @@ fun SettingsScreen(
   Scaffold(
     containerColor = SettingsPageBackground,
     topBar = {
-      TopAppBar(
-        title = { Text("设置", style = MaterialTheme.typography.titleLarge) },
-        navigationIcon = {
-          IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-          }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-      )
+      PageTopBar(title = "设置", onBack = onBack)
     },
     bottomBar = {
       RootBottomBar(
@@ -171,224 +182,165 @@ fun SettingsScreen(
   ) { padding ->
     LazyColumn(
       modifier = Modifier.fillMaxSize().padding(padding),
-      contentPadding = PaddingValues(16.dp, 18.dp, 16.dp, 24.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+      contentPadding = PaddingValues(PageMargin, LocalSpacing.current.xs, PageMargin, LocalSpacing.current.xl),
+      verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.m),
     ) {
-      item {
-        Text("设备类型模板", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-      }
-      item {
-        Card(
-          onClick = {
-            pendingExport = SettingsExportTarget.TEMPLATES
-          },
-          enabled = !exportBusy && !importingTemplates,
-          modifier = Modifier.fillMaxWidth(),
-          shape = SettingsCardShape,
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Icon(Icons.Default.FileDownload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Column(modifier = Modifier.weight(1f)) {
-              Text("导出设备类型模板", fontWeight = FontWeight.Medium)
-              Text(
-                if (exportingTemplates) "${exportState?.percent}% · ${exportState?.message}" else "将全部设备类型和取证项保存为 JSON 文件",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            Icon(Icons.Default.ChevronRight, contentDescription = null)
-          }
+      item(key = "appearance_title") { SettingsGroupTitle("外观") }
+      item(key = "appearance") {
+        SectionCard(contentPadding = 0.dp, modifier = Modifier.selectableGroup()) {
+          AppearanceChoiceRow(
+            appearance = AppAppearance.PAPER_BLUE,
+            selected = appearance == AppAppearance.PAPER_BLUE,
+            onClick = { onAppearanceChange(AppAppearance.PAPER_BLUE) },
+          )
+          SettingsDivider()
+          AppearanceChoiceRow(
+            appearance = AppAppearance.CLASSIC,
+            selected = appearance == AppAppearance.CLASSIC,
+            onClick = { onAppearanceChange(AppAppearance.CLASSIC) },
+          )
         }
       }
-      item {
-        Card(
-          onClick = { templateImporter.launch(arrayOf("application/json", "text/plain")) },
-          enabled = !exportBusy && !importingTemplates,
-          modifier = Modifier.fillMaxWidth(),
-          shape = SettingsCardShape,
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Icon(Icons.Default.FileUpload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Column(modifier = Modifier.weight(1f)) {
-              Text("导入设备类型模板", fontWeight = FontWeight.Medium)
-              Text(
-                if (importingTemplates) "正在校验模板文件…" else "导入前完整校验，不影响已创建设备",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            Icon(Icons.Default.ChevronRight, contentDescription = null)
-          }
-        }
-      }
-      item {
-        Text("主题色", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-      }
-      item {
-        Card(
-          modifier = Modifier.fillMaxWidth(),
-          shape = SettingsCardShape,
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-          Column {
-            AppearanceChoiceRow(
-              appearance = AppAppearance.CLASSIC,
-              selected = appearance == AppAppearance.CLASSIC,
-              onClick = { onAppearanceChange(AppAppearance.CLASSIC) },
-            )
-            HorizontalDivider(color = LocalEvidenceColors.current.divider)
-            AppearanceChoiceRow(
-              appearance = AppAppearance.PAPER_BLUE,
-              selected = appearance == AppAppearance.PAPER_BLUE,
-              onClick = { onAppearanceChange(AppAppearance.PAPER_BLUE) },
-            )
-          }
-        }
-      }
-      item {
-        Text("文件存储", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-      }
-      item {
-        Card(
-          modifier = Modifier.fillMaxWidth(),
-          shape = SettingsCardShape,
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-          Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Word 导出模板", fontWeight = FontWeight.Medium)
-            Text(
-              if (wordTemplateBusy) "正在校验并保存模板…" else wordTemplateName ?: "未设置，按默认格式生成",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row {
-              TextButton(enabled = !exportBusy, onClick = {
-                wordTemplatePicker.launch(arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
-              }) { Text(if (wordTemplateName == null) "导入模板" else "替换模板") }
-              if (wordTemplateName != null) {
-                TextButton(enabled = !exportBusy, onClick = { showRemoveWordTemplate = true }) { Text("移除模板") }
+      item(key = "export_title") { SettingsGroupTitle("备份与导出") }
+      item(key = "export") {
+        SectionCard(contentPadding = 0.dp) {
+          SettingsActionRow(
+            icon = Icons.Default.Backup,
+            title = "备份当前数据",
+            supporting = "导出全部项目、照片和模板",
+            enabled = !exportBusy && !importingTemplates,
+            busy = backingUp,
+            onClick = { pendingExport = SettingsExportTarget.BACKUP },
+          )
+          if (backingUp) {
+            Column(
+              modifier = Modifier.padding(horizontal = LocalSpacing.current.l).padding(bottom = LocalSpacing.current.l),
+              verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.s),
+            ) {
+              SlimProgress(backupProgress / 100f, MaterialTheme.colorScheme.primary)
+              Row(horizontalArrangement = Arrangement.spacedBy(LocalSpacing.current.s)) {
+                Text(backupMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                CountText("$backupProgress%")
               }
             }
           }
+          SettingsDivider()
+          SettingsActionRow(
+            icon = Icons.Default.Folder,
+            title = "默认导出位置",
+            supporting = exportRootUri?.let(::displayDirectory) ?: "未设置，导出时选择保存位置",
+            enabled = !exportBusy,
+            onClick = {
+              pickerExport = null
+              pickerSetsDefault = true
+              directoryPicker.launch(exportRootUri)
+            },
+          )
         }
       }
-      item {
-        Card(
-          onClick = {
-            pendingExport = SettingsExportTarget.BACKUP
-          },
-          enabled = !exportBusy && !importingTemplates,
-          modifier = Modifier.fillMaxWidth(),
-          shape = SettingsCardShape,
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-          Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-              Icon(Icons.Default.FileDownload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-              Column(Modifier.weight(1f)) {
-                Text("备份当前数据", fontWeight = FontWeight.Medium)
-                Text("逐个项目导出浏览包、Word 和模板；原图保留在浏览包内", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-              }
-              if (backingUp) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            }
-            if (backingUp) {
-              LinearProgressIndicator(progress = { backupProgress / 100f }, modifier = Modifier.fillMaxWidth())
-              Text("$backupProgress% · $backupMessage", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-          }
-        }
-      }
-      item {
-        Card(
-          onClick = {
-            pickerExport = null
-            pickerSetsDefault = true
-            directoryPicker.launch(exportRootUri)
-          },
-          enabled = !exportBusy,
-          modifier = Modifier.fillMaxWidth(),
-          shape = SettingsCardShape,
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Column(modifier = Modifier.weight(1f)) {
-              Text("默认导出位置", fontWeight = FontWeight.Medium)
-              Text(
-                text = exportRootUri?.let(::displayDirectory) ?: "未设置，首次导出时选择保存位置",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            Icon(Icons.Default.ChevronRight, contentDescription = "选择目录")
-          }
-        }
-      }
-      item {
-        Text(
-          "自动创建子目录：Word关键截图、PC浏览包、设备类型模板、数据备份",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-      item {
-        Card(
-          modifier = Modifier.fillMaxWidth(),
-          shape = SettingsCardShape,
-          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Column(modifier = Modifier.weight(1f)) {
-              Text("App 原始图片数据目录", fontWeight = FontWeight.Medium)
-              Text(
-                text = originalPhotoDirectory,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              Text(
-                text = "这是 App 私有目录，普通文件管理器通常无法直接进入；请通过项目浏览包导出原图。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 5.dp),
-              )
+      item(key = "templates_title") { SettingsGroupTitle("模板管理") }
+      item(key = "templates") {
+        SectionCard(contentPadding = 0.dp) {
+          SettingsActionRow(
+            icon = Icons.Default.Description,
+            title = "Word 导出模板",
+            supporting = if (wordTemplateBusy) "正在校验并保存模板…" else wordTemplateName ?: "未设置，使用默认文档格式",
+            enabled = !exportBusy,
+            busy = wordTemplateBusy,
+            onClick = { wordTemplatePicker.launch(arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document")) },
+          )
+          if (wordTemplateName != null) {
+            Row(modifier = Modifier.fillMaxWidth().padding(end = LocalSpacing.current.s), horizontalArrangement = Arrangement.End) {
+              TextButton(enabled = !exportBusy, onClick = { showRemoveWordTemplate = true }) { Text("移除模板") }
             }
           }
+          SettingsDivider()
+          SettingsActionRow(
+            icon = Icons.Default.FileUpload,
+            title = "导入设备类型模板",
+            supporting = if (importingTemplates) "正在校验模板文件…" else "从 JSON 文件导入，不影响已有设备",
+            enabled = !exportBusy && !importingTemplates,
+            busy = importingTemplates,
+            onClick = { templateImporter.launch(arrayOf("application/json", "text/plain")) },
+          )
+          SettingsDivider()
+          SettingsActionRow(
+            icon = Icons.Default.FileDownload,
+            title = "导出设备类型模板",
+            supporting = if (exportingTemplates) "${exportState?.percent}% · ${exportState?.message}" else "将全部设备类型和取证项保存为 JSON",
+            enabled = !exportBusy && !importingTemplates,
+            busy = exportingTemplates,
+            onClick = { pendingExport = SettingsExportTarget.TEMPLATES },
+          )
         }
       }
-      item {
-        Text(
-          "原始取证照片保存在 App 私有目录；默认导出位置只影响后续导出文件的保存位置。",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+      item(key = "storage_title") { SettingsGroupTitle("存储信息") }
+      item(key = "storage") {
+        SectionCard(contentPadding = 0.dp) {
+          SettingsActionRow(
+            icon = Icons.Default.Info,
+            title = "照片与存储说明",
+            supporting = "查看原图保存位置与导出说明",
+            onClick = { showStorageInfo = true },
+          )
+        }
       }
-      item {
-        Text(
-          "版本 $appVersion",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+      item(key = "about_title") { SettingsGroupTitle("关于 Aster") }
+      item(key = "about") {
+        SectionCard(contentPadding = 0.dp) {
+          Text(
+            "当前版本 $appVersion",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(LocalSpacing.current.l),
+          )
+          SettingsDivider()
+          SettingsActionRow(
+            icon = Icons.Default.Description,
+            title = "功能说明",
+            supporting = "查看现场取证、模板、协作导入和导出用法",
+            onClick = onOpenFeatureGuide,
+          )
+          SettingsDivider()
+          SettingsActionRow(
+            icon = Icons.Default.Info,
+            title = "项目地址",
+            supporting = ASTER_PROJECT_ADDRESS,
+            onClick = { openProjectLink() },
+          )
+          SettingsDivider()
+          SettingsActionRow(
+            icon = Icons.Default.FileDownload,
+            title = "下载安装包",
+            supporting = "打开 GitHub 发布页",
+            onClick = { openProjectLink("/releases") },
+          )
+        }
       }
     }
+  }
+
+  if (showStorageInfo) {
+    AlertDialog(
+      onDismissRequest = { showStorageInfo = false },
+      title = { Text("照片与存储说明") },
+      text = {
+        Column(
+          modifier = Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(LocalSpacing.current.m),
+        ) {
+          Text("原始取证照片保存在本机 App 私有目录，可通过项目浏览包导出全部原图。")
+          Text("默认导出位置只影响后续导出文件的保存位置，不会移动手机中的原图。")
+          Text("导出时会自动创建子目录：Word关键截图、PC浏览包、设备类型模板、数据备份。")
+          Text("App 原始图片数据目录", style = MaterialTheme.typography.labelMedium)
+          SelectionContainer {
+            Text(originalPhotoDirectory, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+          Text("普通文件管理器通常无法直接进入此目录。", style = MaterialTheme.typography.bodySmall)
+        }
+      },
+      confirmButton = { TextButton(onClick = { showStorageInfo = false }) { Text("知道了") } },
+    )
   }
 
   backupPreflight?.let { pending ->
@@ -444,8 +396,6 @@ fun SettingsScreen(
           }
         }
       },
-      containerColor = SettingsPageBackground,
-      shape = SettingsCardShape,
     )
   }
 
@@ -461,8 +411,6 @@ fun SettingsScreen(
         }) { Text("移除") }
       },
       dismissButton = { TextButton(onClick = { showRemoveWordTemplate = false }) { Text("取消") } },
-      containerColor = SettingsPageBackground,
-      shape = SettingsCardShape,
     )
   }
 
@@ -474,8 +422,6 @@ fun SettingsScreen(
       confirmButton = {
         TextButton(onClick = viewModel::clearBackupSuccessMessage) { Text("确认") }
       },
-      containerColor = SettingsPageBackground,
-      shape = SettingsCardShape,
     )
   }
 
@@ -539,8 +485,6 @@ fun SettingsScreen(
         }) { Text("确认导入") }
       },
       dismissButton = { TextButton(onClick = { pendingTemplateImport = null }) { Text("取消") } },
-      containerColor = SettingsPageBackground,
-      shape = SettingsCardShape,
     )
   }
 
@@ -574,9 +518,62 @@ fun SettingsScreen(
           }) { Text("选择其他位置") }
         }
       },
-      containerColor = SettingsPageBackground,
-      shape = SettingsCardShape,
     )
+  }
+}
+
+@Composable
+private fun SettingsGroupTitle(title: String) {
+  Text(
+    title,
+    style = MaterialTheme.typography.titleSmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(start = LocalSpacing.current.xs, top = LocalSpacing.current.s),
+  )
+}
+
+@Composable
+private fun SettingsDivider() {
+  HorizontalDivider(
+    modifier = Modifier.padding(start = 72.dp, end = LocalSpacing.current.l),
+    color = LocalEvidenceColors.current.divider,
+  )
+}
+
+@Composable
+private fun SettingsActionRow(
+  icon: ImageVector,
+  title: String,
+  supporting: String,
+  enabled: Boolean = true,
+  busy: Boolean = false,
+  onClick: () -> Unit,
+) {
+  val colors = MaterialTheme.colorScheme
+  val spacing = LocalSpacing.current
+  Row(
+    modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+      .padding(spacing.l).alpha(if (enabled || busy) 1f else 0.45f),
+    horizontalArrangement = Arrangement.spacedBy(spacing.m),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Surface(
+      modifier = Modifier.size(44.dp),
+      shape = MaterialTheme.shapes.medium,
+      color = colors.primaryContainer,
+      contentColor = colors.onPrimaryContainer,
+    ) {
+      Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null) }
+    }
+    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
+      Text(title, style = MaterialTheme.typography.titleSmall)
+      Text(supporting, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+    if (busy) {
+      CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+    } else {
+      Icon(Icons.Default.ChevronRight, contentDescription = null, tint = colors.onSurfaceVariant)
+    }
   }
 }
 
@@ -586,14 +583,19 @@ private fun AppearanceChoiceRow(
   selected: Boolean,
   onClick: () -> Unit,
 ) {
+  val spacing = LocalSpacing.current
+  val swatch = if (appearance == AppAppearance.PAPER_BLUE) PaperBlueEvidenceColors.keyScreenshot else ClassicEvidenceColors.keyScreenshot
   Row(
-    modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+    modifier = Modifier.fillMaxWidth().selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+      .padding(horizontal = spacing.l, vertical = spacing.s),
+    horizontalArrangement = Arrangement.spacedBy(spacing.m),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    RadioButton(selected = selected, onClick = onClick)
-    Column(modifier = Modifier.padding(start = 4.dp)) {
-      Text(appearance.title, fontWeight = FontWeight.Medium)
+    Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+      Box(Modifier.size(20.dp).background(swatch, CircleShape))
     }
+    Text(appearance.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+    RadioButton(selected = selected, onClick = null)
   }
 }
 

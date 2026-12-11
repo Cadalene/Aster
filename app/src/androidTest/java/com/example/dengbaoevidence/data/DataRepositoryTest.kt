@@ -65,7 +65,7 @@ class DataRepositoryTest {
     val old = TemplateTransfer.decode("""{"formatVersion":1,"templates":[{"name":"Legacy","items":[{"name":"Policy"}]}]}""")
     assertTrue(old.templates.single().items.all { it.verificationMethod.isEmpty() })
     repository.ensureDefaultTemplates()
-    val overview = database.evidenceDao().getDeviceTypes().single()
+    val overview = requireNotNull(database.evidenceDao().findSystemDeviceType("project_overview"))
     val other = overview.items.single()
     repository.updateTemplateItem(other.id, other.name, other.displayOrder, other.isKeyScreenshot, other.wordOrder, "Overview instructions")
     val projectId = repository.createProject("Overview method")
@@ -113,14 +113,99 @@ class DataRepositoryTest {
   }
 
   @Test
-  fun initializesOnlyProjectOverviewTemplateWithOtherItem() = runBlocking {
+  fun initializesLockedSystemTemplatesWithOtherItem() = runBlocking {
     repository.ensureDefaultTemplates()
 
     val templates = database.evidenceDao().getDeviceTypes()
-    assertEquals(1, templates.size)
-    assertEquals("项目整体情况", templates.single().template.name)
-    assertTrue(templates.single().template.isSystemTemplate)
-    assertEquals(listOf("其他"), templates.single().items.sortedBy { it.displayOrder }.map { it.name })
+    assertEquals(setOf("项目整体情况", "S3 附加取证项", "A3 附加取证项"), templates.map { it.template.name }.toSet())
+    templates.forEach { row ->
+      assertTrue(row.template.isSystemTemplate)
+      assertEquals(listOf("其他"), row.items.map { it.name })
+      assertTrue(runCatching { repository.renameDeviceType(row.template.id, "New") }.isFailure)
+      assertTrue(runCatching { repository.deleteDeviceType(row.template.id) }.isFailure)
+    }
+  }
+
+  @Test
+  fun appendsLevelItemsIndependentlyAndKeepsExistingDeviceEvidence() = runBlocking {
+    repository.ensureDefaultTemplates()
+    val dao = database.evidenceDao()
+    val base = repository.createDeviceType("设备模板")
+    val s3 = requireNotNull(dao.findSystemDeviceType("supplement_s3")).template.id
+    val a3 = requireNotNull(dao.findSystemDeviceType("supplement_a3")).template.id
+    val baseId = repository.addTemplateItem(base, "基础项")
+    repository.updateTemplateItem(baseId, "基础项", 0, false, null, "基础核查方式")
+    repository.addTemplateItem(s3, "基础项")
+    val s3Id = repository.addTemplateItem(s3, "安全附加项")
+    repository.updateTemplateItem(s3Id, "安全附加项", 1, true, 3, "S3 核查方式")
+    repository.addTemplateItem(a3, "安全附加项")
+    repository.addTemplateItem(a3, "可用性附加项")
+
+    for (s in 2..3) for (a in 2..3) {
+      val projectId = repository.createProject("S${s}A$a", s, a)
+      val project = requireNotNull(dao.getProject(projectId))
+      assertEquals(s, project.sLevel)
+      assertEquals(a, project.aLevel)
+      assertEquals(listOf("其他"), dao.getDevices(projectId).single().orderedItems.map { it.item.name })
+      val deviceId = repository.createDevice(projectId, "设备一", base)
+      val items = requireNotNull(dao.getDeviceWithItems(deviceId)).orderedItems.map { it.item }
+      val expected = buildList {
+        add("基础项")
+        if (s == 3 || a == 3) add("安全附加项")
+        if (a == 3) add("可用性附加项")
+        add("其他")
+      }
+      assertEquals(expected, items.map { it.name })
+      assertEquals("基础核查方式", items.first().verificationMethod)
+      assertTrue(items.none { it.isTemporary })
+      if (s == 3) {
+        val item = items.first { it.name == "安全附加项" }
+        assertEquals("S3 核查方式", item.verificationMethod)
+        assertTrue(item.isKeyScreenshot)
+        assertEquals(3, item.wordOrder)
+      }
+      if (s == 3 && a == 3) {
+        repository.deleteTemplateItem(s3Id)
+        assertEquals(items, requireNotNull(dao.getDeviceWithItems(deviceId)).orderedItems.map { it.item })
+      }
+    }
+  }
+
+  @Test
+  fun updatesLevelsAndAddsOnlyMissingEvidenceAfterPreview() = runBlocking {
+    repository.ensureDefaultTemplates()
+    val dao = database.evidenceDao()
+    val project = repository.createProject("旧名称")
+    val base = repository.createDeviceType("交换机")
+    repository.addTemplateItem(base, "公共项")
+    val beforeDevice = repository.createDevice(project, "旧设备", base)
+    val common = requireNotNull(dao.getDeviceWithItems(beforeDevice)).items.first { it.item.name == "公共项" }
+    repository.updateNote(common.item.id, "原备注")
+    repository.updateConclusion(common.item.id, EvidenceConclusion.NON_COMPLIANT)
+    val before = requireNotNull(dao.getDeviceWithItems(beforeDevice)).items.associateBy { it.item.id }
+
+    val s3 = requireNotNull(dao.findSystemDeviceType("supplement_s3")).template.id
+    repository.addTemplateItem(s3, "公共项")
+    repository.addTemplateItem(s3, "S3 附加项")
+    repository.updateProjectDetails(project, "新名称", 3, 2)
+    val updated = requireNotNull(dao.getProject(project))
+    assertEquals("新名称", updated.name)
+    assertEquals(3, updated.sLevel)
+    assertEquals(2, updated.aLevel)
+    assertEquals(before, requireNotNull(dao.getDeviceWithItems(beforeDevice)).items.associateBy { it.item.id })
+    val newDevice = repository.createDevice(project, "新设备", base)
+    assertTrue(requireNotNull(dao.getDeviceWithItems(newDevice)).items.any { it.item.name == "S3 附加项" })
+
+    val preview = repository.previewProjectSupplements(project)
+    assertEquals(1, preview.itemCount)
+    assertEquals(beforeDevice, preview.devices.single().device.id)
+    assertEquals(1, repository.applyProjectSupplements(preview))
+    assertTrue(runCatching { repository.applyProjectSupplements(preview) }.isFailure)
+    val supplemented = requireNotNull(dao.getDeviceWithItems(beforeDevice)).items.associateBy { it.item.id }
+    assertEquals(before, supplemented.filterKeys { it in before })
+    assertEquals(1, supplemented.values.count { it.item.name == "S3 附加项" })
+    repository.updateProjectDetails(project, "新名称", 2, 2)
+    assertEquals(supplemented, requireNotNull(dao.getDeviceWithItems(beforeDevice)).items.associateBy { it.item.id })
   }
 
   @Test

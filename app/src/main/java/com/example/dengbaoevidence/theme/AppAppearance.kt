@@ -27,6 +27,10 @@ data class EvidenceColors(
   val warning: Color,
   val warningSoft: Color,
   val neutralSoft: Color,
+  /** "不适用" conclusion: a quiet grey that still reads as a decision. */
+  val notApplicable: Color,
+  /** Ring colour for items that have not been recorded yet. */
+  val pending: Color,
   val keyScreenshot: Color,
   val keyScreenshotSoft: Color,
   val progressTrack: Color,
@@ -46,6 +50,8 @@ val ClassicEvidenceColors = EvidenceColors(
   warning = Color(0xFFBC7624),
   warningSoft = Color(0xFFFFF1DD),
   neutralSoft = Color(0xFFEAEAE7),
+  notApplicable = Color(0xFFA6A6A0),
+  pending = Color(0xFFB9B9B3),
   keyScreenshot = Color(0xFFE75D50),
   keyScreenshotSoft = Color(0xFFFFF0ED),
   progressTrack = Color(0xFFDCE2E6),
@@ -65,6 +71,8 @@ val PaperBlueEvidenceColors = EvidenceColors(
   warning = Color(0xFF94691F),
   warningSoft = Color(0xFFF6EDDC),
   neutralSoft = Color(0xFFE9E8E2),
+  notApplicable = Color(0xFFA9ABB4),
+  pending = Color(0xFFB6B8C0),
   keyScreenshot = Color(0xFF2E43A8),
   keyScreenshotSoft = Color(0xFFE8ECF8),
   progressTrack = Color(0xFFE4E5E8),

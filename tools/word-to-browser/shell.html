@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; frame-src 'self' about: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Aster · 取证资料工具</title>
+<style>/* STYLE */</style>
+</head>
+<body>
+<aside class="rail">
+  <a class="brand" href="#" aria-label="Aster 首页">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+        <path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/>
+        <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>
+      </svg>
+    </span>
+    <span>Aster<small>取证资料工作台</small></span>
+  </a>
+  <div class="rail-caption">WORD 与 PC 浏览包</div>
+  <nav aria-label="转换步骤">
+    <button data-tab="import" class="nav-button active"><span class="step">01</span><span>导入文档</span><span class="nav-count" id="document-count">0</span></button>
+    <button data-tab="review" class="nav-button"><span class="step">02</span><span>核对与编辑</span><span class="nav-alert" id="pending-count" hidden>0</span></button>
+    <button data-tab="names" class="nav-button"><span class="step">03</span><span>统一取证项名称</span></button>
+    <button data-tab="export" class="nav-button"><span class="step">04</span><span>预览与导出</span></button>
+  </nav>
+  <div class="rail-bottom">
+    <div class="trust-card">
+      <div class="trust-head"><span class="local-dot"></span><span>文件仅在本机处理</span></div>
+      <p>离线可用 · 无需安装<br>不会改写原文件或目录</p>
+      <div class="trust-foot"><span class="version">版本 0.3</span><span class="trust-badge">LOCAL</span></div>
+    </div>
+  </div>
+</aside>
+<div class="main-shell">
+  <header class="topbar">
+    <div class="breadcrumb">资料转换 <span>/</span> <strong id="current-title">导入文档</strong></div>
+    <div class="top-actions">
+      <button id="undo-button" class="top-btn" disabled>
+        <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+        <span>撤销</span>
+      </button>
+      <button id="reset-button" class="top-btn danger-hover" disabled>
+        <svg class="ico ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+        <span>清空工作区</span>
+      </button>
+    </div>
+  </header>
+  <main id="workspace"></main>
+  <footer class="statusbar">
+    <div class="status-left"><span class="status-dot" aria-hidden="true"></span><span id="status">选择 Word 文件，开始整理取证资料。</span></div>
+    <span id="totals" class="totals-chip">0 台设备 · 0 个取证项 · 0 张图片</span>
+  </footer>
+</div>
+<input id="word-input" type="file" accept=".docx" multiple hidden>
+<input id="word-template-input" type="file" accept=".docx" hidden>
+<input id="package-zip-input" type="file" accept=".zip" multiple hidden>
+<input id="package-directory-input" type="file" webkitdirectory directory multiple hidden>
+<input id="rules-input" type="file" accept=".json,application/json" hidden>
+<div id="toast" role="status" hidden></div>
+<dialog id="confirm-dialog"><form method="dialog" class="dialog-shell"><div class="dialog-heading"><h2 id="confirm-title"></h2><button value="cancel" class="icon-button" aria-label="关闭">×</button></div><div id="confirm-body"></div><div class="dialog-actions"><button value="cancel" class="button secondary">取消</button><button value="ok" class="button primary">确认应用</button></div></form></dialog>
+<dialog id="image-dialog"><div class="dialog-shell"><div class="dialog-heading"><h2 id="image-dialog-title">Word 内嵌图片</h2><button class="icon-button" data-action="close-image" aria-label="关闭">×</button></div><div class="image-stage"><img id="large-image" alt="取证图片原始内嵌内容"></div><div class="image-footer"><p id="image-caption" class="image-caption">显示 Word 内嵌的完整图片，包含 Word 中可能被裁切隐藏的部分。</p><div id="image-nav" class="image-nav" hidden><button type="button" class="button secondary small" data-action="prev-image">← 上一张</button><span id="image-counter" class="tag"></span><button type="button" class="button secondary small" data-action="next-image">下一张 →</button></div></div></div></dialog>
+<dialog id="preview-dialog"><div class="preview-shell"><div class="dialog-heading"><h2>PC 浏览包预览</h2><button class="icon-button" data-action="close-preview" aria-label="关闭">×</button></div><iframe id="preview-frame" title="浏览包预览" sandbox="allow-scripts allow-same-origin"></iframe></div></dialog>
+<div id="busy-overlay" hidden><div class="busy-card"><div class="spinner"></div><h2 id="busy-message">正在读取文档</h2><progress id="busy-progress" max="100" value="0"></progress><p>请保持此页面打开</p></div></div>
+<script id="viewer-template" type="application/octet-stream">VIEWER_BASE64</script>
+<script>/* VENDOR */</script>
+<script>/* CORE */</script>
+<script>/* PACKAGE_IMPORTER */</script>
+<script>/* EXPORTER */</script>
+<script>/* APP */</script>
+</body>
+</html>

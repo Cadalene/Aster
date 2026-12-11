@@ -35,6 +35,9 @@ interface EvidenceDao {
   @Query("UPDATE projects SET name = :name WHERE id = :projectId")
   suspend fun updateProjectName(projectId: Long, name: String): Int
 
+  @Query("UPDATE projects SET name = :name, sLevel = :sLevel, aLevel = :aLevel WHERE id = :projectId")
+  suspend fun updateProjectDetails(projectId: Long, name: String, sLevel: Int, aLevel: Int): Int
+
   @Query("DELETE FROM projects WHERE id = :projectId")
   suspend fun deleteProject(projectId: Long): Int
 
@@ -42,7 +45,7 @@ interface EvidenceDao {
   suspend fun insertProject(project: ProjectEntity): Long
 
   @Transaction
-  @Query("SELECT * FROM device_type_templates ORDER BY sortOrder, createdAt, name")
+  @Query("SELECT * FROM device_type_templates ORDER BY isSystemTemplate DESC, sortOrder, createdAt, name")
   fun observeDeviceTypes(): Flow<List<DeviceTypeWithItems>>
 
   @Transaction
@@ -50,7 +53,7 @@ interface EvidenceDao {
   suspend fun getDeviceType(templateId: Long): DeviceTypeWithItems?
 
   @Transaction
-  @Query("SELECT * FROM device_type_templates ORDER BY sortOrder, createdAt, name")
+  @Query("SELECT * FROM device_type_templates ORDER BY isSystemTemplate DESC, sortOrder, createdAt, name")
   suspend fun getDeviceTypes(): List<DeviceTypeWithItems>
 
   @Transaction
@@ -154,6 +157,9 @@ interface EvidenceDao {
     """
   )
   suspend fun getDevices(projectId: Long): List<DeviceWithItems>
+
+  @Query("SELECT path FROM photos")
+  suspend fun getAllPhotoPaths(): List<String>
 
   @Transaction
   @Query("SELECT * FROM devices WHERE id = :deviceId")

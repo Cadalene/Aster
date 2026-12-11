@@ -36,12 +36,13 @@ object WordExporter {
     destination: File,
     onProgress: (Int, String) -> Unit = { _, _ -> },
     beforeWrite: (Int) -> Unit = {},
+    compressImages: Boolean = false,
   ): WordExportSummary {
     val template = WordTemplateStore.snapshot(context)
-    if (template == null) return exportGenerated(context, data, destination, onProgress, beforeWrite)
+    if (template == null) return exportGenerated(context, data, destination, onProgress, beforeWrite, compressImages)
     val generated = File(context.cacheDir, "word_body_${UUID.randomUUID()}.docx")
     try {
-      val summary = exportGenerated(context, data, generated, { value, message -> onProgress(value * 8 / 10, message) }, beforeWrite)
+      val summary = exportGenerated(context, data, generated, { value, message -> onProgress(value * 8 / 10, message) }, beforeWrite, compressImages)
       onProgress(82, "正在保留模板并追加取证内容")
       DocxTemplateMerger.append(template, generated, destination, beforeWrite)
       onProgress(100, "Word 文档已生成，准备保存")
@@ -61,12 +62,13 @@ object WordExporter {
     destination: File,
     onProgress: (Int, String) -> Unit,
     beforeWrite: (Int) -> Unit,
+    compressImages: Boolean,
   ): WordExportSummary {
     destination.parentFile?.mkdirs()
     onProgress(5, "正在准备 Word 文档")
     val temporaryFiles = mutableListOf<File>()
     try {
-      val plan = buildPlan(context, data, temporaryFiles, onProgress, beforeWrite)
+      val plan = buildPlan(context, data, temporaryFiles, onProgress, beforeWrite, compressImages)
       ZipOutputStream(ExportFileIo.checkedOutput(destination.outputStream().buffered(), beforeWrite)).use { zip ->
         zip.setLevel(Deflater.DEFAULT_COMPRESSION)
         writeContentTypes(zip, plan.photos)
@@ -104,6 +106,7 @@ object WordExporter {
     temporaryFiles: MutableList<File>,
     onProgress: (Int, String) -> Unit,
     beforeWrite: (Int) -> Unit,
+    compressImages: Boolean,
   ): ExportPlan {
     val photoCount = data.devices.sumOf { device -> device.items.filter { it.item.isKeyScreenshot }.sumOf { it.photos.size } }
     var imageIndex = 0
@@ -118,7 +121,7 @@ object WordExporter {
             check(source.isFile && source.length() > 0L) { "关键截图文件不存在：${device.device.name} / ${item.item.name}" }
             imageIndex += 1
             beforeWrite(0)
-            prepareImage(context, source, imageIndex, beforeWrite).also {
+            prepareImage(context, source, imageIndex, beforeWrite, compressImages).also {
               if (it.temporary) temporaryFiles += it.file
               onProgress(5 + imageIndex * 15 / photoCount.coerceAtLeast(1), "正在准备图片：$imageIndex / $photoCount")
             }
@@ -131,20 +134,26 @@ object WordExporter {
     return ExportPlan(devices, devices.flatMap { it.items }.flatMap { it.photos })
   }
 
-  private fun prepareImage(context: Context, source: File, index: Int, beforeWrite: (Int) -> Unit): ExportPhoto {
+  private fun prepareImage(
+    context: Context,
+    source: File,
+    index: Int,
+    beforeWrite: (Int) -> Unit,
+    compressImages: Boolean,
+  ): ExportPhoto {
     val bounds = BitmapFactory.Options().also { it.inJustDecodeBounds = true }
     BitmapFactory.decodeFile(source.absolutePath, bounds)
     val mimeType = bounds.outMimeType
     val orientation = readOrientation(source)
     val canEmbedOriginal = orientation == ExifInterface.ORIENTATION_NORMAL && mimeType in EMBEDDABLE_IMAGE_TYPES
 
-    if (canEmbedOriginal && bounds.outWidth > 0 && bounds.outHeight > 0) {
+    val original = if (canEmbedOriginal && bounds.outWidth > 0 && bounds.outHeight > 0) {
       val extension = when (mimeType) {
         "image/png" -> "png"
         "image/gif" -> "gif"
         else -> "jpg"
       }
-      return ExportPhoto(
+      ExportPhoto(
         file = source,
         mediaName = "image$index.$extension",
         contentType = requireNotNull(mimeType),
@@ -153,12 +162,20 @@ object WordExporter {
         heightPx = bounds.outHeight,
         temporary = false,
       )
+    } else null
+    val longEdge = maxOf(bounds.outWidth, bounds.outHeight)
+    if (original != null && (!compressImages || longEdge <= MAX_RASTER_EDGE_PX || mimeType == "image/gif")) {
+      return original
     }
 
-    val output = File(context.cacheDir, "word_image_${UUID.randomUUID()}.jpg")
+    val keepPng = compressImages && mimeType == "image/png"
+    val extension = if (keepPng) "png" else "jpg"
+    val format = if (keepPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+    val quality = if (compressImages) 88 else 94
+    val output = File(context.cacheDir, "word_image_${UUID.randomUUID()}.$extension")
     val bitmap = decodeForDocument(source)
     try {
-      val opaqueBitmap = if (bitmap.hasAlpha()) {
+      val outputBitmap = if (!keepPng && bitmap.hasAlpha()) {
         createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888).also { target ->
           Canvas(target).apply {
             drawColor(Color.WHITE)
@@ -170,20 +187,24 @@ object WordExporter {
       }
       try {
         ExportFileIo.checkedOutput(output.outputStream().buffered(), beforeWrite).use { stream ->
-          check(opaqueBitmap.compress(Bitmap.CompressFormat.JPEG, 94, stream)) { "图片转换失败" }
+          check(outputBitmap.compress(format, quality, stream)) { "图片转换失败" }
         }
         check(output.isFile && output.length() > 0L) { "图片转换失败" }
+        if (original != null && output.length() >= source.length()) {
+          output.delete()
+          return original
+        }
         return ExportPhoto(
           file = output,
-          mediaName = "image$index.jpg",
-          contentType = "image/jpeg",
+          mediaName = "image$index.$extension",
+          contentType = if (keepPng) "image/png" else "image/jpeg",
           relationshipId = "rIdImage$index",
-          widthPx = opaqueBitmap.width,
-          heightPx = opaqueBitmap.height,
+          widthPx = outputBitmap.width,
+          heightPx = outputBitmap.height,
           temporary = true,
         )
       } finally {
-        if (opaqueBitmap !== bitmap) opaqueBitmap.recycle()
+        if (outputBitmap !== bitmap) outputBitmap.recycle()
       }
     } catch (throwable: Throwable) {
       output.delete()

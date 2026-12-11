@@ -14,10 +14,17 @@ class VerificationMethodMigrationTest {
   @Test fun migratesVersionFiveInPlaceAndRoomValidatesSchema() = runBlocking {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val name = "migration_method_${System.nanoTime()}.db"
-    // Derive the previous schema from Room's current DDL without the two additive columns.
+    // Derive the version 5 schema from Room's current DDL.
     val memory = Room.inMemoryDatabaseBuilder(context, EvidenceDatabase::class.java).build()
     val ddl = memory.openHelper.writableDatabase.query("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name != 'room_master_table' ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, name").use { cursor ->
-      buildList { while (cursor.moveToNext()) add(cursor.getString(0).replace(", `verificationMethod` TEXT NOT NULL DEFAULT ''", "")) }
+      buildList {
+        while (cursor.moveToNext()) add(
+          cursor.getString(0)
+            .replace(", `verificationMethod` TEXT NOT NULL DEFAULT ''", "")
+            .replace(", `sLevel` INTEGER NOT NULL DEFAULT 2", "")
+            .replace(", `aLevel` INTEGER NOT NULL DEFAULT 2", ""),
+        )
+      }
     }
     memory.close()
     val helper = FrameworkSQLiteOpenHelperFactory().create(SupportSQLiteOpenHelper.Configuration.builder(context)
@@ -39,10 +46,12 @@ class VerificationMethodMigrationTest {
       helper.writableDatabase
       helper.close()
       val migrated = Room.databaseBuilder(context, EvidenceDatabase::class.java, name)
-        .addMigrations(EvidenceDatabase.MIGRATION_5_6).build()
+        .addMigrations(EvidenceDatabase.MIGRATION_5_6, EvidenceDatabase.MIGRATION_6_7).build()
       try {
         val dao = migrated.evidenceDao()
         assertEquals("Retained project", dao.getProject(1)?.name)
+        assertEquals(2, dao.getProject(1)?.sLevel)
+        assertEquals(2, dao.getProject(1)?.aLevel)
         assertEquals("", dao.getTemplateItem(1)?.verificationMethod)
         val device = requireNotNull(dao.getDeviceWithItems(1))
         assertFalse(device.device.requiresEvidence)

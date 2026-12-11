@@ -78,6 +78,13 @@ class ProjectPackageExporterTest {
       assertEquals(1, summary.photoCount)
       ZipFile(destination).use { zip ->
         assertNotNull(zip.getEntry("index.html"))
+        assertNotNull(zip.getEntry("tools.html"))
+        assertArrayEquals(
+          context.assets.open("project_tools.html").use { it.readBytes() },
+          zip.getInputStream(zip.getEntry("tools.html")).use { it.readBytes() },
+        )
+        val viewer = zip.getInputStream(zip.getEntry("index.html")).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        assertTrue(viewer.contains("href=\"tools.html\""))
         assertNotNull(zip.getEntry("data.js"))
         assertNotNull(zip.getEntry("manifest.json"))
         val originalPath = "originals/防火墙/防火墙01/防火墙01_正面照_01.png"

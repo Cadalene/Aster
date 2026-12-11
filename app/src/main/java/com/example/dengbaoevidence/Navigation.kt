@@ -29,11 +29,13 @@ import com.example.dengbaoevidence.ui.main.DeviceScreen
 import com.example.dengbaoevidence.ui.main.EvidenceItemScreen
 import com.example.dengbaoevidence.ui.main.EvidenceViewModel
 import com.example.dengbaoevidence.ui.main.ProjectScreen
+import com.example.dengbaoevidence.ui.main.ProjectEvidenceBrowserScreen
 import com.example.dengbaoevidence.ui.main.ProjectsScreen
 import com.example.dengbaoevidence.ui.main.PhotoViewerScreen
 import com.example.dengbaoevidence.ui.main.TemplateEditorScreen
 import com.example.dengbaoevidence.ui.main.TemplateManagementScreen
 import com.example.dengbaoevidence.ui.main.SettingsScreen
+import com.example.dengbaoevidence.ui.main.FeatureGuideScreen
 import com.example.dengbaoevidence.theme.AppAppearance
 
 @Composable
@@ -122,7 +124,11 @@ fun MainNavigation(
               onBack = { backStack.removeLastOrNull() },
               onOpenEvidence = ::openProjectsRoot,
               onOpenTemplates = ::openTemplatesRoot,
+              onOpenFeatureGuide = { backStack.add(FeatureGuide) },
             )
+          }
+          entry<FeatureGuide> {
+            FeatureGuideScreen(onBack = { backStack.removeLastOrNull() })
           }
           entry<TemplateEditor> { destination ->
             TemplateEditorScreen(
@@ -137,6 +143,16 @@ fun MainNavigation(
               viewModel = evidenceViewModel,
               onBack = { backStack.removeLastOrNull() },
               onOpenDevice = { backStack.add(DeviceDetails(it)) },
+              onBrowseEvidence = { backStack.add(ProjectEvidenceBrowser(destination.projectId)) },
+            )
+          }
+          entry<ProjectEvidenceBrowser> { destination ->
+            ProjectEvidenceBrowserScreen(
+              projectId = destination.projectId,
+              viewModel = evidenceViewModel,
+              onBack = { backStack.removeLastOrNull() },
+              onOpenItem = { backStack.add(EvidenceDetails(it)) },
+              onOpenPhoto = { itemId, index -> backStack.add(PhotoViewer(itemId, index)) },
             )
           }
           entry<DeviceDetails> { destination ->
@@ -146,6 +162,7 @@ fun MainNavigation(
               onBack = { backStack.removeLastOrNull() },
               onOpenItem = { backStack.add(EvidenceDetails(it)) },
               onCapture = { backStack.add(CameraCapture(it)) },
+              onOpenPhoto = { itemId, index -> backStack.add(PhotoViewer(itemId, index)) },
             )
           }
           entry<EvidenceDetails> { destination ->

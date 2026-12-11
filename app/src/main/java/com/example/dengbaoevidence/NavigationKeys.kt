@@ -9,9 +9,13 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object AppSettings : NavKey
 
+@Serializable data object FeatureGuide : NavKey
+
 @Serializable data class TemplateEditor(val templateId: Long) : NavKey
 
 @Serializable data class ProjectDetails(val projectId: Long) : NavKey
+
+@Serializable data class ProjectEvidenceBrowser(val projectId: Long) : NavKey
 
 @Serializable data class DeviceDetails(val deviceId: Long) : NavKey
 
