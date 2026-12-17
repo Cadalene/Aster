@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 108 dp layer at 4x. The flower fits inside a centered 66 dp circle. -->
 <bitmap xmlns:android="http://schemas.android.com/apk/res/android"
-    android:src="@drawable/ic_launcher_watercolor"
+    android:src="@drawable/aster_flower"
     android:gravity="fill"
     android:filter="true" />

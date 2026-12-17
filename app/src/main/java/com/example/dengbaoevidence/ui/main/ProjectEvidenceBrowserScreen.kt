@@ -54,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.example.dengbaoevidence.data.DeviceEntity
 import com.example.dengbaoevidence.data.DeviceWithItems
+import com.example.dengbaoevidence.data.EvidenceFilter
 import com.example.dengbaoevidence.data.EvidenceConclusion
 import com.example.dengbaoevidence.data.EvidenceItemWithPhotos
 import com.example.dengbaoevidence.data.PhotoEntity
@@ -74,6 +75,10 @@ internal fun groupEvidenceByName(
     .groupBy { normalizedProjectImportName(it.evidence.item.name) }
     .toSortedMap()
 
+internal fun filterEvidenceGroups(groups: Map<String, List<DeviceEvidence>>, filter: EvidenceFilter) =
+  groups.mapValues { (_, rows) -> rows.filter { filter.matches(it.evidence, it.device.requiresEvidence) } }
+    .filterValues { it.isNotEmpty() }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProjectEvidenceBrowserScreen(
@@ -81,22 +86,31 @@ internal fun ProjectEvidenceBrowserScreen(
   viewModel: EvidenceViewModel,
   onBack: () -> Unit,
   onOpenItem: (Long) -> Unit,
-  onOpenPhoto: (Long, Int) -> Unit,
+  onOpenPhoto: (Long) -> Unit,
 ) {
   val projectFlow = remember(projectId, viewModel) { viewModel.observeProject(projectId) }
   val deviceFlow = remember(projectId, viewModel) { viewModel.observeDevices(projectId) }
   val project by projectFlow.collectAsStateWithLifecycle(initialValue = null)
   val devices: List<DeviceWithItems>? by deviceFlow.collectAsStateWithLifecycle(initialValue = null)
   val deviceTypes = remember(devices) { devices.orEmpty().map { it.device.typeName }.distinct() }
-  var typeFilter by rememberSaveable(projectId) { mutableStateOf<ArrayList<String>?>(null) }
+  var typeFilter by rememberSaveable(projectId) { mutableStateOf<List<String>?>(null) }
   val selectedTypes = remember(deviceTypes, typeFilter) {
     typeFilter?.toSet()?.intersect(deviceTypes.toSet()) ?: deviceTypes.toSet()
   }
-  val groups = remember(devices, selectedTypes) { groupEvidenceByName(devices.orEmpty(), selectedTypes) }
+  var status by rememberSaveable(projectId) { mutableStateOf(EvidenceFilter.ALL) }
+  val allGroups = remember(devices, selectedTypes) { groupEvidenceByName(devices.orEmpty(), selectedTypes) }
+  val groups = remember(allGroups, status) { filterEvidenceGroups(allGroups, status) }
   var showTypeFilter by rememberSaveable(projectId) { mutableStateOf(false) }
   var selectedName by rememberSaveable(projectId) { mutableStateOf<String?>(null) }
   val selected = selectedName?.let(groups::get)
-  val backToNames = { selectedName = null }
+  var batchMode by remember(selectedName) { mutableStateOf(false) }
+  val undo by viewModel.batchUndo.collectAsStateWithLifecycle()
+  val editing by viewModel.editing.collectAsStateWithLifecycle()
+  val backToNames: () -> Unit = {
+    if (!editing) {
+      if (batchMode) batchMode = false else selectedName = null
+    }
+  }
   BackHandler(enabled = selected != null, onBack = backToNames)
   val spacing = LocalSpacing.current
   val listState = rememberLazyListState()
@@ -104,14 +118,24 @@ internal fun ProjectEvidenceBrowserScreen(
     topBar = {
       PageTopBar(
         title = selected?.first()?.evidence?.item?.name?.trim() ?: "按取证项浏览",
-        subtitle = project?.name,
+        subtitle = if (batchMode && selected != null) "批量记录 · ${project?.name.orEmpty()}" else project?.name,
         onBack = if (selected == null) onBack else backToNames,
-      )
+      ) {
+        if (selected != null && !batchMode) {
+          TextButton(onClick = { batchMode = true }, enabled = !editing) { Text("批量记录") }
+        }
+        undo?.takeIf { !batchMode && it.projectId == projectId }?.let { edit ->
+          TextButton(onClick = { viewModel.undoEdit(edit) }, enabled = !editing) { Text("撤销批量") }
+        }
+      }
     },
   ) { padding ->
     val content = Modifier.fillMaxSize().padding(padding)
     if (devices == null) {
       Box(content, contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    } else if (selected != null && batchMode) {
+      BatchEvidenceEditor(projectId, selected, allGroups.getValue(requireNotNull(selectedName)),
+        viewModel, content, onApplied = { batchMode = false })
     } else if (selected != null) {
       key(selectedName) {
         LazyColumn(
@@ -123,7 +147,7 @@ internal fun ProjectEvidenceBrowserScreen(
             EvidenceComparisonCard(
               record = record,
               onOpenItem = { onOpenItem(record.evidence.item.id) },
-              onOpenPhoto = { index -> onOpenPhoto(record.evidence.item.id, index) },
+              onOpenPhoto = onOpenPhoto,
             )
           }
         }
@@ -142,6 +166,14 @@ internal fun ProjectEvidenceBrowserScreen(
             )
           }
         }
+        Box(Modifier.padding(horizontal = PageMargin)) {
+          EvidenceFilterChips(listOf(EvidenceFilter.ALL, EvidenceFilter.NON_COMPLIANT, EvidenceFilter.COMPLIANT,
+            EvidenceFilter.NOT_APPLICABLE, EvidenceFilter.UNRECORDED), status) {
+            status = it
+            selectedName = null
+            listState.requestScrollToItem(0)
+          }
+        }
         LazyColumn(
           state = listState,
           modifier = Modifier.weight(1f),
@@ -150,7 +182,7 @@ internal fun ProjectEvidenceBrowserScreen(
         ) {
           if (groups.isEmpty()) {
             item {
-              Text(if (deviceTypes.isEmpty()) "本项目还没有设备" else "所选设备类型暂无取证项")
+              Text(if (deviceTypes.isEmpty()) "本项目还没有设备" else "当前筛选条件下没有取证项")
             }
           }
           items(groups.entries.toList(), key = { it.key }) { (name, records) ->
@@ -165,7 +197,8 @@ internal fun ProjectEvidenceBrowserScreen(
               ) {
                 Text(records.first().evidence.item.name.trim(), modifier = Modifier.weight(1f))
                 val count = records.distinctBy { it.device.id }.size
-                Text("$count 台设备", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val total = allGroups.getValue(name).distinctBy { it.device.id }.size
+                Text("命中 $count / 共 $total 台", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Icon(Icons.Default.ChevronRight, contentDescription = null)
               }
             }
@@ -197,7 +230,7 @@ private fun EvidenceTypeFilterSheet(
   onDismiss: () -> Unit,
   onApply: (Set<String>) -> Unit,
 ) {
-  var draftTypes by rememberSaveable(deviceTypes, selectedTypes) { mutableStateOf(ArrayList(selectedTypes)) }
+  var draftTypes by rememberSaveable(deviceTypes, selectedTypes) { mutableStateOf<List<String>>(ArrayList(selectedTypes)) }
   val draftSelection = draftTypes.toSet()
   val allState = when (draftSelection.size) {
     0 -> ToggleableState.Off
@@ -248,7 +281,7 @@ private fun EvidenceTypeFilterSheet(
 private fun EvidenceComparisonCard(
   record: DeviceEvidence,
   onOpenItem: () -> Unit,
-  onOpenPhoto: (Int) -> Unit,
+  onOpenPhoto: (Long) -> Unit,
 ) {
   val (device, evidence) = record
   val item = evidence.item
@@ -283,7 +316,7 @@ private fun EvidenceComparisonCard(
 internal fun EvidenceThumbnails(
   photos: List<PhotoEntity>,
   description: String,
-  onOpenPhoto: (Int) -> Unit,
+  onOpenPhoto: (Long) -> Unit,
   modifier: Modifier = Modifier,
   contentPadding: PaddingValues = PaddingValues(),
 ) {
@@ -298,7 +331,7 @@ internal fun EvidenceThumbnails(
         contentDescription = "查看${description}第 ${index + 1} 张照片",
         contentScale = ContentScale.Crop,
         modifier = Modifier.size(64.dp).clip(MaterialTheme.shapes.small)
-          .clickable(role = Role.Button) { onOpenPhoto(index) },
+          .clickable(role = Role.Button) { onOpenPhoto(photo.id) },
       )
     }
   }

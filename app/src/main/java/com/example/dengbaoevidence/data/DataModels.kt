@@ -158,7 +158,8 @@ data class EvidenceItemWithPhotos(
   val photos: List<PhotoEntity>,
 ) {
   val orderedPhotos: List<PhotoEntity> get() = photos.sortedWith(compareBy(PhotoEntity::sortOrder, PhotoEntity::id))
-  val isRecorded: Boolean get() = item.isNotApplicable || item.note.isNotBlank() || photos.isNotEmpty()
+  val state: EvidenceState get() = EvidenceState(item.conclusion, item.note, photos.size, item.isKeyScreenshot)
+  val isRecorded: Boolean get() = state.isRecorded
 }
 
 data class DeviceWithItems(
@@ -170,12 +171,14 @@ data class DeviceWithItems(
   )
   val items: List<EvidenceItemWithPhotos>,
 ) {
-  val orderedItems: List<EvidenceItemWithPhotos> get() = items.sortedBy { it.item.displayOrder }
+  val orderedItems: List<EvidenceItemWithPhotos> get() = items.sortedWith(
+    compareBy<EvidenceItemWithPhotos> { it.item.name == "其他" }.thenBy { it.item.displayOrder }.thenBy { it.item.id },
+  )
   val progressItems: List<EvidenceItemWithPhotos> get() = items.filterNot { it.item.excludedFromProgress }
   val recordedCount: Int get() = progressItems.count { it.isRecorded }
   val totalCount: Int get() = progressItems.size
   val missingKeyScreenshotCount: Int
     get() = if (!device.requiresEvidence) 0 else {
-      items.count { it.item.isKeyScreenshot && !it.item.isNotApplicable && it.photos.isEmpty() }
+      items.count { it.state.needsKeyScreenshot(device.requiresEvidence) }
     }
 }

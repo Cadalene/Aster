@@ -35,6 +35,7 @@ data class TemplateImportPreview(
   val identicalNames: List<String>,
   val differentNames: List<String>,
   val differenceDetails: Map<String, List<String>>,
+  val emptiedTemplates: List<String>,
 )
 
 data class TemplateImportResult(
@@ -91,7 +92,7 @@ object TemplateTransfer {
         val templateJson = templatesJson.getJSONObject(templateIndex)
         val name = templateJson.optString("name").trim()
         require(name.isNotEmpty()) { "第 ${templateIndex + 1} 个设备类型名称为空" }
-        val itemsJson = templateJson.optJSONArray("items") ?: JSONArray()
+        val itemsJson = requireNotNull(templateJson.optJSONArray("items")) { "“$name”的 items 缺失或不是数组" }
         val parsedItems = buildList {
           repeat(itemsJson.length()) { itemIndex ->
             val itemJson = itemsJson.getJSONObject(itemIndex)

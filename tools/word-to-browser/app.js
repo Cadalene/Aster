@@ -305,7 +305,7 @@
       [!m.duplicateDevices.length, '设备名称唯一', m.duplicateDevices.length ? `${m.duplicateDevices.length} 组同名设备` : '通过'],
       [!remaining.length, '同设备内取证项唯一', remaining.length ? `${remaining.length} 组需确认合并` : '通过'],
       [!m.warnings.length || acceptWarnings, '文档解析提示', m.warnings.length ? `${m.warnings.length} 条，请核对下方说明` : '无遗漏提示']];
-    return intro('PREVIEW & EXPORT', '导出浏览包与关键截图 Word', '可生成兼容 Aster 1.11 的标准 PC 浏览包 ZIP，也可直接导出排版好的关键截图 Word (.docx)。') +
+    return intro('PREVIEW & EXPORT', '导出浏览包与关键截图 Word', '可生成兼容 Aster 2.0.0 的 1.2 格式 PC 浏览包 ZIP，也可直接导出排版好的关键截图 Word (.docx)。') +
       `${lastResult ? `<div class="result-banner">${icon.check}<span>${esc(lastResult)}</span></div>` : ''}<div class="stats-grid">${[[n.devices,'台设备'],[n.items,'处取证记录'],[C.uniqueNames(m).length,'个唯一名称'],[n.photos,'处图片引用']].map(([v, t]) => `<div class="stat"><strong>${v}</strong><span>${t}</span></div>`).join('')}</div><div class="export-grid"><section class="panel panel-pad"><label class="export-project"><span class="field-label">项目名称</span><input class="input" id="project-name" placeholder="填写项目名称" value="${esc(state.projectName)}"></label><ul class="checks">${checks.map(([ok,t,s]) => `<li><span class="check-icon ${ok ? '' : 'bad'}">${ok ? icon.check : '!'}</span><span>${t}</span><span class="spacer"></span><span class="tag ${ok ? 'green' : 'orange'}">${s}</span></li>`).join('')}</ul><div class="toolbar"><button class="button secondary small" data-tab="review">返回核对</button>${m.mergeableDevices.length ? '<button class="button secondary small" data-action="merge-duplicate-devices">合并同名同类型设备</button>' : ''}${remaining.length ? '<button class="button secondary small" data-action="approve-merges">检查同设备重名项</button>' : ''}</div>${m.warnings.length ? `<div class="notice">${icon.alert}<div class="notice-body">${m.warnings.map(w => `<div>${esc(w)}</div>`).join('')}<label class="check-label" style="margin-top:10px"><input type="checkbox" id="accept-warnings" ${acceptWarnings ? 'checked' : ''}><span>我已核对以上提示，接受当前提取范围。</span></label></div></div>` : ''}<div class="batch-conclusion-box"><div class="toolbar" style="margin-bottom:0"><span class="muted">批量设置符合程度</span><select id="all-conclusion" aria-label="批量符合程度">${conclusionOptions('compliant')}</select><button class="button secondary small" data-action="set-all-conclusions">应用到全部项</button></div></div><div class="confirm-box"><label class="check-label"><input id="accept-defaults" type="checkbox" ${acceptDefaults ? 'checked' : ''}><span>我已核对符合程度。${state.docs.some(d => d.kind === 'browser') ? '单项沿用当前结论。同设备同名项按“不符合 → 符合 → 不适用”的顺序合并。' : 'Word 项默认“符合”，不从截图或备注推断结论；可返回设备视图逐项修改。'}</span></label></div><div class="export-notes">${state.docs.some(d => d.kind === 'browser') ? '原浏览包的图像字节、项目创建日期和照片日期保留；多浏览包合并时会自动重排跨包冲突编号，编辑结果写入新 ZIP。' : '浏览包保存 Word 内嵌的完整图像。照片记录和项目创建日期使用本次转换时间，不代表原始拍摄时间。'}导入手机时，建议先用测试项目验证归属。</div></section><aside class="panel export-action"><div class="eyebrow">ASTER BROWSER PACKAGE</div><h2>生成项目浏览包</h2><p>预览与 Aster 相同的浏览页面；图片可放大，支持按设备或取证项查看，并自带完整资料工具。</p><button class="button secondary" data-action="preview-package"><span>预览 PC 浏览效果</span>${icon.external}</button><button class="button primary" data-action="export-package">${icon.download}<span>下载浏览包 ZIP</span></button><div class="export-divider"></div><div class="export-word-box"><div class="eyebrow">KEY SCREENSHOT WORD</div><h3>直接导出关键截图 Word</h3><div class="export-key-pill"><span>${keyStats.devices} 台设备</span><span>·</span><span>${keyStats.items} 个关键截图项</span><span>·</span><span>${keyStats.photos} 张图片</span></div><button class="button secondary" data-action="export-word">${icon.download}<span>直接导出 Word</span></button><button class="button secondary" data-action="export-word-template">${icon.folder}<span>选择模板并导出</span></button><p>只导出含图片的关键截图项。单页 .docx 模板会作为封面，截图内容从第二页开始。多页模板的截图内容从模板后的新页开始。</p></div></aside></div>`;
   }
   function options() {
@@ -331,6 +331,28 @@
       toast('关键截图 Word (.docx) 已生成，请查看浏览器下载列表。');
     });
   }
+  async function previewWordLayout(doc) {
+    const aster = C.asterLayout(doc);
+    const confirmation = confirm('预览 Word 取证层级',
+      `<p>${esc(doc.name)}</p><label>标题结构 <select id="word-layout" class="input">
+      ${aster ? '<option value="aster">Aster 三级 · 项目 → 设备 → 取证项</option>' : ''}
+      <option value="regular">常规两级 · 设备 → 取证项</option></select></label>
+      <div id="word-outline"></div>`, '确认导入');
+    const select = $('#word-layout');
+    const selected = () => select.value === 'aster' ? aster : doc;
+    function refresh() {
+      const current = selected(), m = C.buildModel([current]), totals = counts(m);
+      $('#word-outline').innerHTML = `<p>${current.projectName ? '项目：' + esc(current.projectName) + ' · ' : ''}${totals.devices} 台设备 · ${totals.items} 个取证项 · ${totals.photos} 张图片</p>` +
+        current.warnings.map(w => `<p class="danger">${esc(w)}</p>`).join('') +
+        m.devices.map(d => `<details><summary>${esc(d.name)} · ${d.items.length} 项</summary>
+          <ul>${d.items.map(i => `<li>${esc(i.name)}（${i.images.length} 张）</li>`).join('')}</ul></details>`).join('');
+    }
+    select.addEventListener('change', refresh);
+    refresh();
+    const accepted = await confirmation;
+    $('#confirm-body').replaceChildren();
+    return accepted ? selected() : null;
+  }
   async function loadWords(files) {
     if (!files.length) return;
     const replace = state.docs.some(d => d.kind === 'browser');
@@ -341,7 +363,9 @@
       for (let i = 0; i < files.length; i++) {
         const id = `doc${crypto.randomUUID().replace(/-/g, '')}`;
         progress(Math.round(i / files.length * 100), `正在校验 ${files[i].name}`);
-        const result = await C.parseDocx(files[i], id, value => progress(Math.round((i + value) / files.length * 100), `正在识别 ${files[i].name}`));
+        const result = await C.parseDocx(files[i], id, value => progress(Math.round((i + value) / files.length * 100), `正在识别 ${files[i].name}`), 'regular');
+        result.doc = await previewWordLayout(result.doc);
+        if (!result.doc) return;
         const rules = new Map(state.rules.map(r => [C.normalize(r.from), r.to]));
         for (const b of result.doc.blocks) if (b.role === 'item' && rules.has(C.normalize(b.name))) b.name = rules.get(C.normalize(b.name));
         parsed.push(result.doc); result.assets.forEach((asset, key) => newAssets.set(key, asset));
@@ -350,7 +374,7 @@
       mutate(() => {
         if (replace) { state.docs = []; state.projectName = ''; acceptDefaults = false; unifiedName = ''; openNameDetails.clear(); }
         state.docs.push(...parsed);
-        if (!state.projectName) state.projectName = parsed[0].name.replace(/\.docx$/i, '');
+        if (!state.projectName) state.projectName = parsed[0].projectName || parsed[0].name.replace(/\.docx$/i, '');
       });
       toast(`已载入 ${parsed.length} 份文档。请继续核对设备与图片归属。`);
     });

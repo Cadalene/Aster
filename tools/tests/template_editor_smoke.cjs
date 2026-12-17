@@ -42,8 +42,31 @@ async function run() {
     await page.screenshot({ path: path.join(reportDir, 'desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: path.join(reportDir, 'mobile.png'), fullPage: true });
+    await methods.first().fill('尚未导出的核查方式');
+    const next = { name:'next.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(input)) };
+    await page.locator('#fileInput').setInputFiles(next);
+    // The dialog closes visually before its asynchronous close event releases the reader.
+    await page.locator('#unsaved[open]').evaluate(dialog => {
+      dialog.addEventListener('close', () => { dialog.dataset.cancelled = 'yes'; }, { once:true });
+    });
+    await page.locator('#unsaved [value="cancel"]').click();
+    await page.locator('#unsaved[data-cancelled="yes"]').waitFor({state:'attached'});
+    assert.equal(await methods.first().inputValue(),'尚未导出的核查方式');
+    await page.locator('#fileInput').setInputFiles(next);
+    await page.locator('#unsaved[open]').waitFor();
+    const [oldDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.locator('#unsaved [value="export"]').click(),
+    ]);
+    const oldJson = JSON.parse(fs.readFileSync(await oldDownload.path(), 'utf8'));
+    assert.equal(oldJson.templates.at(-1).items[0].verificationMethod,'尚未导出的核查方式');
+    await page.waitForFunction(()=>document.querySelector('#fileStatus').textContent.includes('next.json'));
+    await methods.first().fill('放弃本次编辑');
+    await page.locator('#fileInput').setInputFiles(next);
+    await page.locator('#unsaved [value="discard"]').click();
+    await page.waitForFunction(()=>document.querySelector('[data-field="verification-method"]').value !== '放弃本次编辑');
     assert.deepEqual(errors, []);
-    console.log('PASS: old JSON compatibility, multiline method editing, escaped markup, template copying including Other, JSON export round trip, no JS errors');
+    console.log('PASS: old JSON compatibility, multiline method editing, escaped markup, template copying including Other, JSON export round trip, cancel/export/discard dirty changes, no JS errors');
   } finally { await browser.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

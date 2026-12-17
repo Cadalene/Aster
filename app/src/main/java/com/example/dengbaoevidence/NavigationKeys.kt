@@ -17,10 +17,10 @@ import kotlinx.serialization.Serializable
 
 @Serializable data class ProjectEvidenceBrowser(val projectId: Long) : NavKey
 
-@Serializable data class DeviceDetails(val deviceId: Long) : NavKey
+@Serializable data class DeviceDetails(val deviceId: Long, val missingOnly: Boolean = false) : NavKey
 
 @Serializable data class EvidenceDetails(val itemId: Long) : NavKey
 
 @Serializable data class CameraCapture(val itemId: Long) : NavKey
 
-@Serializable data class PhotoViewer(val itemId: Long, val initialIndex: Int) : NavKey
+@Serializable data class PhotoViewer(val photoId: Long) : NavKey

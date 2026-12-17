@@ -245,6 +245,17 @@
       <div class="footer-inner"><span>格式版本 1 · 本地运行 · 不上传文件</span><span>拖动排序 · Ctrl / ⌘ + S 导出</span></div>
     </footer>
   </div>
+  <dialog id="unsaved" class="dialog-card" aria-labelledby="unsavedTitle">
+    <form method="dialog">
+      <h2 id="unsavedTitle">当前模板有未导出的修改</h2>
+      <p>打开新文件会替换当前内容。请先保存需要的修改。</p>
+      <div class="dialog-actions">
+        <button class="button subtle" value="cancel" autofocus>取消</button>
+        <button class="button" value="discard">放弃修改</button>
+        <button class="button primary" value="export">先导出再打开</button>
+      </div>
+    </form>
+  </dialog>
   <div class="toast" id="toast" hidden></div>
   <div class="dialog-backdrop" id="dialogBackdrop" hidden>
     <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
@@ -527,7 +538,7 @@
               <div class="item-index"><span class="drag-handle" title="拖动改变顺序">${reserved ? '·' : '⁙'}</span><br>${index + 1}</div>
               <div><label class="field-label">取证项名称</label><input class="item-name-input" data-field="item-name" data-item-id="${escapeAttribute(item.id)}" value="${escapeAttribute(item.name)}" ${reserved ? 'disabled' : ''}></div>
               <div class="item-key-cell"><label class="field-label">关键设备截图项</label><label class="key-field"><input type="checkbox" data-field="key" data-item-id="${escapeAttribute(item.id)}" ${item.isKeyScreenshot ? 'checked' : ''} ${reserved ? 'disabled' : ''}> 属于关键截图项</label></div>
-              <div class="item-word-cell"><label class="field-label">Word 排列顺序</label><input class="word-input" data-field="word-order" data-item-id="${escapeAttribute(item.id)}" type="number" min="1" step="1" placeholder="不进入 Word" value="${item.wordOrder ?? ''}" ${reserved ? 'disabled' : ''}></div>
+              <div class="item-word-cell"><label class="field-label">Word 排列顺序</label><input class="word-input" data-field="word-order" data-item-id="${escapeAttribute(item.id)}" type="number" min="1" step="1" placeholder="关键项留空时排在末尾" value="${item.wordOrder ?? ''}" ${reserved ? 'disabled' : ''}></div>
               <div class="row-actions">
                 <button class="mini-button" type="button" data-action="move-item-up" data-id="${escapeAttribute(item.id)}" ${reserved || index === 0 ? 'disabled' : ''} title="上移">↑</button>
                 <button class="mini-button" type="button" data-action="move-item-down" data-id="${escapeAttribute(item.id)}" ${reserved || index === template.items.length - 2 ? 'disabled' : ''} title="下移">↓</button>
@@ -696,13 +707,30 @@
       }
 
       function openFilePicker() { $('#fileInput').click(); }
+      let reading = false;
+      function confirmReplacement() {
+        const dialog = $('#unsaved');
+        dialog.returnValue = 'cancel';
+        return new Promise(resolve => {
+          dialog.addEventListener('close', () => {
+            if (dialog.returnValue === 'export') downloadJson();
+            resolve(dialog.returnValue === 'discard' || (dialog.returnValue === 'export' && !state.dirty));
+          }, { once: true });
+          dialog.showModal();
+        });
+      }
+      window.addEventListener('beforeunload', event => {
+        if (state.dirty) { event.preventDefault(); event.returnValue = ''; }
+      });
       function readFile(file) {
-        if (!file) return;
+        if (!file || reading) return;
+        reading = true;
         const reader = new FileReader();
-        reader.onload = () => {
+        reader.onload = async () => {
           try {
             const parsed = JSON.parse(String(reader.result || ''));
             const normalized = normalizePackage(parsed);
+            if (state.dirty && !(await confirmReplacement())) return;
             state.templates = normalized.templates;
             state.selectedId = state.templates[0]?.id || null;
             state.fileName = file.name;
@@ -712,13 +740,13 @@
             else showToast(`已打开 ${file.name}`);
           } catch (error) {
             showToast(error.message || 'JSON 文件读取失败。', true);
-          }
+          } finally { reading = false; }
         };
-        reader.onerror = () => showToast('文件读取失败。', true);
+        reader.onerror = () => { reading = false; showToast('文件读取失败。', true); };
         reader.readAsText(file, 'utf-8');
       }
 
-      $('#fileInput').addEventListener('change', event => readFile(event.target.files[0]));
+      $('#fileInput').addEventListener('change', event => { readFile(event.target.files[0]); event.target.value = ''; });
       $('#templateSearch').addEventListener('input', event => { state.search = event.target.value; renderTemplateList(); });
       $('#newTemplateButton').addEventListener('click', () => addTemplate());
       $('#sidebarNewButton').addEventListener('click', () => addTemplate());

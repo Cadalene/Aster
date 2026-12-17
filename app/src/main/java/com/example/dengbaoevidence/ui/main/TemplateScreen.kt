@@ -516,7 +516,7 @@ fun TemplateEditorScreen(
             position = index,
             isDragging = draggedItemId == item.id,
             dragOffset = if (draggedItemId == item.id) draggedItemOffset else 0f,
-            onEdit = { if (item.name != "其他") editingItemId = item.id },
+            onEdit = { editingItemId = item.id },
             onDelete = { if (item.name != "其他") deleteItemId = item.id },
             onDragStart = {
               draggedItemId = item.id

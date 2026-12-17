@@ -85,7 +85,6 @@ object ProjectPackageExporter {
     var photoIndex = 0
 
     val devices = data.devices
-      .sortedWith(compareBy<DeviceWithItems> { it.device.typeName }.thenBy { it.device.createdAt })
       .map { sourceDevice ->
         val typePath = typePaths.getOrPut(sourceDevice.device.typeName) {
           uniquePathSegment(sourceDevice.device.typeName, usedTypePaths, "未分类设备")
@@ -96,8 +95,11 @@ object ProjectPackageExporter {
           "未命名设备",
         )
         val usedPhotoNames = mutableSetOf<String>()
-        val items = sourceDevice.orderedItems.map { sourceItem ->
-          val photos = sourceItem.photos.sortedBy { it.sortOrder }.mapIndexed { index, sourcePhoto ->
+        val ordered = sourceDevice.orderedItems
+        val normalizeOrder = ordered.zipWithNext().any { (a, b) -> a.item.displayOrder >= b.item.displayOrder }
+        val items = ordered.mapIndexed { order, original ->
+          val sourceItem = if (normalizeOrder) original.copy(item = original.item.copy(displayOrder = order)) else original
+          val photos = sourceItem.orderedPhotos.mapIndexed { index, sourcePhoto ->
             val source = File(sourcePhoto.path)
             require(source.isFile && source.length() > 0L) {
               "照片文件不存在：${sourceDevice.device.name} / ${sourceItem.item.name} / 第 ${index + 1} 张"

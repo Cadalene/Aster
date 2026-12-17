@@ -27,7 +27,15 @@ async function fixture(png) {
 async function waitReady(page) { await page.locator('#busy-overlay').waitFor({state:'hidden'}); }
 async function confirmDialog(page) { await page.locator('#confirm-dialog[open]').waitFor(); await page.locator('#confirm-dialog [value="ok"]').click(); await page.locator('#confirm-dialog').waitFor({state:'hidden'}); }
 async function tab(page, name) { await page.locator(`nav [data-tab="${name}"]`).click(); }
-async function load(page, files) { await page.locator('#word-input').setInputFiles(files); await waitReady(page); }
+async function load(page, files) {
+  await page.locator('#word-input').setInputFiles(files);
+  if (files.name !== '损坏.docx') {
+    await page.locator('#word-layout').waitFor();
+    assert.equal(await page.locator('#word-layout').inputValue(), 'regular');
+    await confirmDialog(page);
+  }
+  await waitReady(page);
+}
 async function download(page, action) { const pending = page.waitForEvent('download'); await action(); const d = await pending; return {download:d, bytes:fs.readFileSync(await d.path())}; }
 async function packageCheck(bytes, original) {
   const zip = await JSZip.loadAsync(bytes, {checkCRC32:true});
@@ -160,6 +168,37 @@ async function run() {
     assert.equal(account.note,'通过云管理平台单点登录。');
     assert.equal(archive.data.devices[1].items.find(i=>i.name==='SNMP服务').note,'未开启');
     assert.equal(archive.data.devices[1].items.find(i=>i.name==='地址限制').note,'仅允许云管理平台跳转登录。');
+    // Round-trip an actual Aster-generated DOCX, including identical headings on different devices.
+    const word = await download(page, () => page.locator('[data-action="export-word"]').click());
+    const roundTrip = await context.newPage();
+    roundTrip.on('pageerror', e => errors.push(e.message));
+    await roundTrip.goto(pathToFileURL(tool).href);
+    const generated = { name:'Aster.docx', mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer:word.bytes };
+    await roundTrip.locator('#word-input').setInputFiles(generated);
+    await roundTrip.locator('#word-layout').waitFor();
+    assert.equal(await roundTrip.locator('#word-layout').inputValue(),'aster');
+    assert.match(await roundTrip.locator('#word-outline').innerText(),/2 台设备/);
+    await roundTrip.locator('#word-layout').selectOption('regular');
+    await roundTrip.locator('#word-layout').selectOption('aster');
+    await roundTrip.locator('#confirm-dialog button[value="cancel"]').first().click();
+    await waitReady(roundTrip);
+    assert.equal(await roundTrip.locator('#document-count').innerText(),'0');
+    await roundTrip.locator('#word-input').setInputFiles(generated);
+    await confirmDialog(roundTrip);
+    await waitReady(roundTrip);
+    await tab(roundTrip,'review');
+    const expected = archive.data.devices.filter(d => d.items.some(i => i.isKeyScreenshot && i.photos.length));
+    assert.equal(expected.length,2);
+    for (const [index,device] of expected.entries()) {
+      await roundTrip.locator('.tree-device').nth(index).click();
+      assert.equal(await roundTrip.locator('[data-edit="device-name"]').inputValue(),device.name);
+      const key = device.items.filter(i=>i.isKeyScreenshot && i.photos.length);
+      assert.deepEqual(await roundTrip.locator('[data-edit="item-name"]').evaluateAll(nodes=>nodes.map(n=>n.value)), key.map(i=>i.name));
+      assert.equal(await roundTrip.locator('.photo-thumb').count(), key.flatMap(i=>i.photos).length);
+    }
+    await tab(roundTrip,'export');
+    assert.equal(await roundTrip.locator('#project-name').inputValue(),archive.data.project.name);
+    await roundTrip.close();
     fs.writeFileSync(path.join(reportDir,'sample-browser.zip'),output.bytes);
     const unpack=path.join(reportDir,'sample-browser');fs.mkdirSync(unpack,{recursive:true});
     for(const entry of Object.values(archive.zip.files))if(!entry.dir){const dest=path.join(unpack,entry.name);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.writeFileSync(dest,await entry.async('nodebuffer'));}
@@ -229,7 +268,7 @@ async function run() {
     await tab(rulePage,'names');assert.equal(await rulePage.locator('[data-name-row="日志外发"]').count(),0);
     assert.deepEqual(fs.readFileSync(sample),before,'The supplied Word must remain byte-for-byte unchanged');
     assert.deepEqual(errors,[]);assert.deepEqual(network,[],'Offline tool and generated viewer must make no network requests');
-    console.log('PASS: original DOCX (31 references), hierarchy review, notes, unique name list, simultaneous batch rename, mixed key screenshot states, bulk key toggle/clear/undo and ZIP flags, explicit merges, scoped hash dedup, rules reuse, preview, offline ZIP viewing, original byte integrity, malformed ZIP rejection, XSS, mobile layout and zero network requests');
+    console.log('PASS: original DOCX (31 references), two-level and Aster three-level preview, cancel and round trip, notes, unique name list, simultaneous batch rename, mixed key screenshot states, bulk key toggle/clear/undo and ZIP flags, explicit merges, scoped hash dedup, rules reuse, preview, offline ZIP viewing, original byte integrity, malformed ZIP rejection, XSS, mobile layout and zero network requests');
     console.log('Sample export:',path.join(reportDir,'sample-browser.zip'));
   }finally{await browser.close();}
 }

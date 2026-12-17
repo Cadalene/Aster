@@ -41,6 +41,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import kotlinx.coroutines.flow.map
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,7 +85,6 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import coil3.size.Size
 import com.example.dengbaoevidence.theme.LocalSpacing
 import com.example.dengbaoevidence.theme.tabular
 import java.io.File
@@ -92,26 +98,35 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun PhotoViewerScreen(
-  itemId: Long,
-  initialIndex: Int,
+  photoId: Long,
   viewModel: EvidenceViewModel,
   onBack: () -> Unit,
 ) {
   val context = LocalContext.current
-  val evidence by viewModel.observeEvidenceItem(itemId).collectAsStateWithLifecycle(initialValue = null)
-  val photos = remember(evidence?.photos) { evidence?.orderedPhotos.orEmpty() }
-  var selectedIndex by rememberSaveable(itemId) { mutableIntStateOf(initialIndex) }
-  val safeIndex = selectedIndex.coerceIn(0, (photos.size - 1).coerceAtLeast(0))
-  val photo = photos.getOrNull(safeIndex)
+  var selectedId by rememberSaveable(photoId) { mutableLongStateOf(photoId) }
+  val activeId = selectedId
+  val result by remember(viewModel, activeId) {
+    viewModel.observePhotoDevice(activeId).map { activeId to it.singleOrNull() }
+  }.collectAsStateWithLifecycle(initialValue = null)
+  val device = result?.second
+  val position = remember(device, activeId) { device?.locatePhoto(activeId) }
+  val evidence = position?.record
+  val photos = position?.photos.orEmpty()
+  val safeIndex = position?.index ?: 0
+  val photo = position?.photo
+  val deviceName = device?.device?.name
+  var editor by remember { mutableStateOf<PhotoEditor?>(null) }
+  val editing by viewModel.editing.collectAsStateWithLifecycle()
+  val undo by viewModel.photoUndo.collectAsStateWithLifecycle()
   var scale by remember { mutableFloatStateOf(1f) }
   var offsetX by remember { mutableFloatStateOf(0f) }
   var offsetY by remember { mutableFloatStateOf(0f) }
   var viewportWidth by remember { mutableIntStateOf(0) }
   var viewportHeight by remember { mutableIntStateOf(0) }
-  var pendingDownloadPath by rememberSaveable(itemId) { mutableStateOf<String?>(null) }
+  var pendingDownloadPath by rememberSaveable(photoId) { mutableStateOf<String?>(null) }
   var isDownloading by remember { mutableStateOf(false) }
   var isDeleting by remember { mutableStateOf(false) }
-  var showDeleteConfirmation by rememberSaveable(itemId) { mutableStateOf(false) }
+  var deleteId by rememberSaveable(photoId) { mutableStateOf<Long?>(null) }
   val coroutineScope = rememberCoroutineScope()
 
   fun downloadPhoto(path: String) {
@@ -157,21 +172,21 @@ fun PhotoViewerScreen(
     offsetX = 0f
     offsetY = 0f
   }
-  BackHandler(onBack = onBack)
+  BackHandler { if (!isDeleting && !editing) onBack() }
+  LaunchedEffect(result, isDeleting, activeId) {
+    if (!isDeleting && result?.first == activeId && position == null) onBack()
+  }
 
   fun deleteCurrentPhoto() {
-    val photoToDelete = photo ?: return
+    val current = position ?: return
+    if (deleteId != current.photo.id) return
     isDeleting = true
-    showDeleteConfirmation = false
-    viewModel.deletePhoto(photoToDelete.id) { deleted ->
+    deleteId = null
+    val neighbor = current.neighborAfterRemoval()
+    viewModel.deletePhoto(current.photo.id) { deleted ->
+      if (deleted && neighbor != null) selectedId = neighbor
       isDeleting = false
-      if (deleted) {
-        if (photos.size <= 1) {
-          onBack()
-        } else if (safeIndex == photos.lastIndex) {
-          selectedIndex = safeIndex - 1
-        }
-      }
+      // If the last photo was removed, the empty Room result closes this viewer once.
     }
   }
 
@@ -196,10 +211,9 @@ fun PhotoViewerScreen(
         )
       }
       AsyncImage(
-        model = ImageRequest.Builder(context)
-          .data(File(photo.path))
-          .size(Size.ORIGINAL)
-          .build(),
+        model = remember(context, photo.path) {
+          ImageRequest.Builder(context).data(File(photo.path)).size(2560, 2560).build()
+        },
         contentDescription = "第 ${safeIndex + 1} 张取证照片",
         contentScale = ContentScale.Fit,
         modifier = Modifier
@@ -209,17 +223,18 @@ fun PhotoViewerScreen(
             viewportHeight = it.height
           }
           .transformable(state = transformState, canPan = { scale > 1f })
-          .then(if (scale == 1f && photos.size > 1 && !isDeleting) {
-            Modifier.pointerInput(photo.id, photos.size, swipeThreshold) {
+          .then(if (scale == 1f && photos.size > 1 && !isDeleting && !editing) {
+            Modifier.pointerInput(photo.id, photos, swipeThreshold) {
               var distance = 0f
               detectHorizontalDragGestures(
                 onDragStart = { distance = 0f },
                 onDragEnd = {
-                  selectedIndex = when {
-                    distance <= -swipeThreshold -> (safeIndex + 1).coerceAtMost(photos.lastIndex)
-                    distance >= swipeThreshold -> (safeIndex - 1).coerceAtLeast(0)
+                  val next = when {
+                    distance <= -swipeThreshold -> safeIndex + 1
+                    distance >= swipeThreshold -> safeIndex - 1
                     else -> safeIndex
                   }
+                  photos.getOrNull(next)?.let { selectedId = it.id }
                 },
                 onHorizontalDrag = { _, delta -> distance += delta },
               )
@@ -259,12 +274,12 @@ fun PhotoViewerScreen(
         .padding(vertical = spacing.xs),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      IconButton(onClick = onBack) {
+      IconButton(onClick = onBack, enabled = !isDeleting && !editing) {
         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = Color.White)
       }
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = evidence?.item?.name ?: "取证照片",
+          text = listOfNotNull(deviceName, evidence?.item?.name).joinToString(" · ").ifEmpty { "取证照片" },
           color = Color.White,
           style = MaterialTheme.typography.titleSmall,
           maxLines = 1,
@@ -290,7 +305,7 @@ fun PhotoViewerScreen(
             downloadPhoto(path)
           }
         },
-        enabled = photo != null && !isDownloading,
+        enabled = photo != null && !isDownloading && !isDeleting && !editing,
       ) {
         if (isDownloading) {
           CircularProgressIndicator(
@@ -302,17 +317,30 @@ fun PhotoViewerScreen(
           Icon(Icons.Default.Download, contentDescription = "保存到相册", tint = Color.White)
         }
       }
-      IconButton(
-        onClick = { showDeleteConfirmation = true },
-        enabled = photo != null && !isDownloading && !isDeleting,
-      ) {
-        Icon(Icons.Default.Delete, contentDescription = "删除照片", tint = Color.White)
+      if (device != null && position != null) {
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
+          OverflowMenu(
+            enabled = !isDownloading && !isDeleting && !editing,
+            actions = buildList {
+              add(OverflowAction("移动到其他取证项", Icons.AutoMirrored.Filled.DriveFileMove, enabled = device.items.size > 1) {
+                editor = PhotoEditor.Move(device, position)
+              })
+              add(OverflowAction("调整照片顺序", Icons.Default.SwapVert, enabled = photos.size > 1) {
+                editor = PhotoEditor.Order(position)
+              })
+              undo?.takeIf { it.deviceId == device.device.id }?.let { change ->
+                add(OverflowAction("撤销上次照片操作", Icons.AutoMirrored.Filled.Undo) { viewModel.undoEdit(change) })
+              }
+              add(OverflowAction("删除照片", Icons.Default.Delete, destructive = true) { deleteId = position.photo.id })
+            },
+          )
+        }
       }
     }
 
     if (photos.size > 1) {
       val thumbnailState = rememberLazyListState(initialFirstVisibleItemIndex = safeIndex)
-      LaunchedEffect(safeIndex) {
+      LaunchedEffect(safeIndex, photos) {
         if (thumbnailState.layoutInfo.visibleItemsInfo.none { it.index == safeIndex }) {
           thumbnailState.scrollToItem(safeIndex)
         }
@@ -341,16 +369,17 @@ fun PhotoViewerScreen(
             alpha = if (selected) 1f else 0.6f,
             modifier = Modifier.size(52.dp).clip(shape)
               .then(if (selected) Modifier.border(2.dp, Color.White, shape) else Modifier)
-              .selectable(selected = selected, role = Role.Button) { selectedIndex = index },
+              .selectable(selected = selected, enabled = !isDeleting && !editing, role = Role.Button) { selectedId = image.id },
           )
         }
       }
     }
   }
 
-  if (showDeleteConfirmation && photo != null) {
+  editor?.let { request -> PhotoEditorDialog(request, viewModel) { editor = null } }
+  if (deleteId == photo?.id && photo != null) {
     AlertDialog(
-      onDismissRequest = { if (!isDeleting) showDeleteConfirmation = false },
+      onDismissRequest = { if (!isDeleting) deleteId = null },
       title = { Text("删除这张取证照片？") },
       text = { Text("删除后将同时移除 App 中的原始文件，无法在 App 内恢复。") },
       confirmButton = {
@@ -359,7 +388,7 @@ fun PhotoViewerScreen(
         }
       },
       dismissButton = {
-        TextButton(onClick = { showDeleteConfirmation = false }, enabled = !isDeleting) {
+        TextButton(onClick = { deleteId = null }, enabled = !isDeleting) {
           Text("取消")
         }
       },

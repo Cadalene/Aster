@@ -1,5 +1,6 @@
 package com.example.dengbaoevidence.ui.main
 
+import com.example.dengbaoevidence.data.EvidenceFilter
 import com.example.dengbaoevidence.data.DeviceEntity
 import com.example.dengbaoevidence.data.DeviceWithItems
 import com.example.dengbaoevidence.data.EvidenceItemEntity
@@ -27,6 +28,23 @@ class ProjectEvidenceBrowserTest {
     assertSame(switch.items.first(), records[1].evidence)
     assertTrue(groupEvidenceByName(devices, emptySet()).isEmpty())
     assertEquals(listOf(3L), groupEvidenceByName(devices, setOf("服务器")).getValue("日志转发").map { it.device.id })
+  }
+
+  @Test fun filtersPerDeviceBeforeOpeningAGroupAndExcludesDefaultCompliance() {
+    val rows = (1L..4L).map { id ->
+      val base = device(id, "Linux", "策略")
+      val item = base.items.single().item.copy(note = if (id == 1L) "核查" else "",
+        isCompliant = id != 2L, isNotApplicable = id == 3L)
+      base.copy(items = listOf(EvidenceItemWithPhotos(item, emptyList())))
+    }
+    val groups = groupEvidenceByName(rows + device(5, "交换机", "其他项"), setOf("Linux"))
+    fun hits(filter: EvidenceFilter) = filterEvidenceGroups(groups, filter).getValue("策略").map { it.device.id }
+    assertEquals(listOf(1L,2L,3L,4L), hits(EvidenceFilter.ALL))
+    assertEquals(listOf(1L), hits(EvidenceFilter.COMPLIANT))
+    assertEquals(listOf(2L), hits(EvidenceFilter.NON_COMPLIANT))
+    assertEquals(listOf(3L), hits(EvidenceFilter.NOT_APPLICABLE))
+    assertEquals(listOf(2L,4L), hits(EvidenceFilter.UNRECORDED))
+    assertTrue(filterEvidenceGroups(groups, EvidenceFilter.MISSING_KEY).isEmpty())
   }
 
   private fun device(id: Long, type: String, vararg names: String): DeviceWithItems {

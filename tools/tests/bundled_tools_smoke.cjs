@@ -51,6 +51,8 @@ async function run() {
       // The complete distributed tool remains capable of converting a new Word, not only editing the current project.
       if(generation===1){
         await tool.locator('#word-input').setInputFiles(sample);
+        await tool.locator('#word-layout').waitFor();
+        await tool.locator('#confirm-dialog [value="ok"]').click();
         await tool.locator('#busy-overlay').waitFor({state:'hidden'});
         assert.match(await tool.locator('#totals').innerText(),/2 台设备 · 33 个取证项 · 31 张图片/);
         await tool.locator('#reset-button').click();await tool.locator('#confirm-dialog [value="ok"]').click();

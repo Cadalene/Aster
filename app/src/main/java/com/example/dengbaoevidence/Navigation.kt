@@ -1,10 +1,14 @@
 package com.example.dengbaoevidence
 
+import androidx.compose.material3.Text
+import androidx.compose.material3.Snackbar
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -24,6 +28,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
+import com.example.dengbaoevidence.ui.main.OperationDialogs
 import com.example.dengbaoevidence.ui.main.CameraScreen
 import com.example.dengbaoevidence.ui.main.DeviceScreen
 import com.example.dengbaoevidence.ui.main.EvidenceItemScreen
@@ -47,6 +52,8 @@ fun MainNavigation(
   val activity = LocalActivity.current
   val evidenceViewModel: EvidenceViewModel = viewModel { EvidenceViewModel(application.repository) }
   val backStack = rememberNavBackStack(Projects)
+  val gallery by evidenceViewModel.gallerySave.collectAsStateWithLifecycle()
+  LaunchedEffect(evidenceViewModel) { evidenceViewModel.checkUpdate(application, manual = false) }
   val snackbarHostState = remember { SnackbarHostState() }
   val errorMessage by evidenceViewModel.errorMessage.collectAsStateWithLifecycle()
   val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -81,6 +88,16 @@ fun MainNavigation(
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  val editNotice by evidenceViewModel.editNotice.collectAsStateWithLifecycle()
+  LaunchedEffect(editNotice) {
+    editNotice?.let { edit ->
+      snackbarHostState.currentSnackbarData?.dismiss()
+      val result = snackbarHostState.showSnackbar(edit.message, "撤销", true, SnackbarDuration.Long)
+      evidenceViewModel.clearEditNotice(edit)
+      if (result == SnackbarResult.ActionPerformed) evidenceViewModel.undoEdit(edit)
+    }
   }
 
   LaunchedEffect(errorMessage) {
@@ -143,6 +160,9 @@ fun MainNavigation(
               viewModel = evidenceViewModel,
               onBack = { backStack.removeLastOrNull() },
               onOpenDevice = { backStack.add(DeviceDetails(it)) },
+              onOpenMissing = { backStack.add(DeviceDetails(it, missingOnly = true)) },
+              onCreateTemplate = { backStack.add(TemplateEditor(it)) },
+              onImportTemplate = { backStack.add(AppSettings) },
               onBrowseEvidence = { backStack.add(ProjectEvidenceBrowser(destination.projectId)) },
             )
           }
@@ -152,17 +172,18 @@ fun MainNavigation(
               viewModel = evidenceViewModel,
               onBack = { backStack.removeLastOrNull() },
               onOpenItem = { backStack.add(EvidenceDetails(it)) },
-              onOpenPhoto = { itemId, index -> backStack.add(PhotoViewer(itemId, index)) },
+              onOpenPhoto = { photoId -> backStack.add(PhotoViewer(photoId)) },
             )
           }
           entry<DeviceDetails> { destination ->
             DeviceScreen(
               deviceId = destination.deviceId,
+              missingOnly = destination.missingOnly,
               viewModel = evidenceViewModel,
               onBack = { backStack.removeLastOrNull() },
               onOpenItem = { backStack.add(EvidenceDetails(it)) },
               onCapture = { backStack.add(CameraCapture(it)) },
-              onOpenPhoto = { itemId, index -> backStack.add(PhotoViewer(itemId, index)) },
+              onOpenPhoto = { photoId -> backStack.add(PhotoViewer(photoId)) },
             )
           }
           entry<EvidenceDetails> { destination ->
@@ -174,7 +195,7 @@ fun MainNavigation(
                 backStack.removeLastOrNull()
               },
               onCapture = { backStack.add(CameraCapture(destination.itemId)) },
-              onOpenPhoto = { index -> backStack.add(PhotoViewer(destination.itemId, index)) },
+              onOpenPhoto = { photoId -> backStack.add(PhotoViewer(photoId)) },
             )
           }
           entry<CameraCapture> { destination ->
@@ -187,14 +208,19 @@ fun MainNavigation(
           }
           entry<PhotoViewer> { destination ->
             PhotoViewerScreen(
-              itemId = destination.itemId,
-              initialIndex = destination.initialIndex,
+              photoId = destination.photoId,
               viewModel = evidenceViewModel,
               onBack = { backStack.removeLastOrNull() },
             )
           }
         },
     )
+    gallery?.let { task ->
+      Snackbar(Modifier.align(Alignment.BottomCenter).safeDrawingPadding()) {
+        Text("正在保存 ${task.count} 张相册照片，可返回其他页面")
+      }
+    }
+    OperationDialogs(evidenceViewModel)
     SnackbarHost(
       hostState = snackbarHostState,
       modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding(),

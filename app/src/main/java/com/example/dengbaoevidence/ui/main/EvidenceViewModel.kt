@@ -5,6 +5,14 @@ import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.dengbaoevidence.BuildConfig
+import com.example.dengbaoevidence.data.BatchEvidencePlan
+import com.example.dengbaoevidence.data.BatchGroup
+import com.example.dengbaoevidence.data.EvidenceEdit
+import com.example.dengbaoevidence.data.EditKind
+import com.example.dengbaoevidence.data.AppSettings
+import com.example.dengbaoevidence.data.AvailableUpdate
+import com.example.dengbaoevidence.data.UpdateCheck
 import com.example.dengbaoevidence.data.DataRepository
 import com.example.dengbaoevidence.data.DeviceTypeWithItems
 import com.example.dengbaoevidence.data.DeviceWithItems
@@ -23,6 +31,9 @@ import com.example.dengbaoevidence.data.ProjectSupplementPlan
 import com.example.dengbaoevidence.data.TemplateItemEntity
 import com.example.dengbaoevidence.data.TemplateConflictStrategy
 import com.example.dengbaoevidence.data.TemplateImportPreview
+import com.example.dengbaoevidence.data.TemplateTransferPackage
+import com.example.dengbaoevidence.data.PhotoEntity
+import kotlinx.coroutines.flow.onEach
 import com.example.dengbaoevidence.data.TemplateTransfer
 import com.example.dengbaoevidence.data.WordExporter
 import com.example.dengbaoevidence.data.WordTemplateStore
@@ -36,7 +47,6 @@ import com.example.dengbaoevidence.data.createChildTree
 import com.example.dengbaoevidence.data.createFileTree
 import androidx.documentfile.provider.DocumentFile
 import java.io.File
-import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -62,6 +72,20 @@ enum class SaveStatus {
   FAILED,
 }
 
+data class ItemSaves(
+  val note: SaveStatus = SaveStatus.IDLE,
+  val conclusion: SaveStatus = SaveStatus.IDLE,
+  val photo: SaveStatus = SaveStatus.IDLE,
+) {
+  val blocksBatch get() = note == SaveStatus.SAVING || note == SaveStatus.FAILED ||
+    conclusion == SaveStatus.SAVING || conclusion == SaveStatus.FAILED ||
+    photo == SaveStatus.SAVING || photo == SaveStatus.FAILED
+}
+
+data class PendingTemplateImport(val data: TemplateTransferPackage, val preview: TemplateImportPreview)
+data class GallerySave(val itemId: Long, val count: Int)
+data class VerifiedExport(val uri: Uri, val directory: Uri, val name: String, val bytes: Long, val mimeType: String, val message: String)
+
 enum class ExportKind { TEMPLATES, BACKUP, WORD, PROJECT_PACKAGE }
 
 data class ExportProgress(val kind: ExportKind, val projectId: Long?, val percent: Int, val message: String)
@@ -74,11 +98,13 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
   val projects: StateFlow<List<ProjectSummary>> =
     repository.observeProjects().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+  private val _templatesLoaded = MutableStateFlow(false)
+  val templatesLoaded = _templatesLoaded.asStateFlow()
   val deviceTypes: StateFlow<List<DeviceTypeWithItems>> =
-    repository.observeDeviceTypes().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    repository.observeDeviceTypes().onEach { _templatesLoaded.value = true }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-  private val _saveStatuses = MutableStateFlow<Map<Long, SaveStatus>>(emptyMap())
-  val saveStatuses: StateFlow<Map<Long, SaveStatus>> = _saveStatuses.asStateFlow()
+  private val _saveStatuses = MutableStateFlow<Map<Long, ItemSaves>>(emptyMap())
+  val saveStatuses: StateFlow<Map<Long, ItemSaves>> = _saveStatuses.asStateFlow()
 
   private val _errorMessage = MutableStateFlow<String?>(null)
   val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
@@ -88,8 +114,38 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
 
   private val _backupPreflight = MutableStateFlow<BackupPreflight?>(null)
   val backupPreflight: StateFlow<BackupPreflight?> = _backupPreflight.asStateFlow()
-  private val _backupSuccessMessage = MutableStateFlow<String?>(null)
-  val backupSuccessMessage: StateFlow<String?> = _backupSuccessMessage.asStateFlow()
+  private val _verifiedExport = MutableStateFlow<VerifiedExport?>(null)
+  val verifiedExport = _verifiedExport.asStateFlow()
+  fun dismissExport() { _verifiedExport.value = null }
+
+  private val _gallerySave = MutableStateFlow<GallerySave?>(null)
+  val gallerySave = _gallerySave.asStateFlow()
+  private val failedConclusions = mutableMapOf<Long, EvidenceConclusion>()
+  private val conclusionJobs = mutableMapOf<Long, Job>()
+
+  private var deletionInProgress = false
+
+  private fun launchDeletion(onFinished: (Boolean) -> Unit, action: suspend () -> Unit) {
+    if (rejectDeletionDuringExport(onFinished)) return
+    deletionInProgress = true
+    viewModelScope.launch {
+      try { action() } finally { deletionInProgress = false }
+    }
+  }
+
+  private fun pendingFileChanges(): Boolean {
+    if (_editing.value) {
+      _errorMessage.value = "正在更新取证记录，请稍后再试"
+      return true
+    }
+    if (deletionInProgress) {
+      _errorMessage.value = "正在删除资料，请等待完成后再操作"
+      return true
+    }
+    val task = _gallerySave.value ?: return false
+    _errorMessage.value = "相册照片正在保存（${task.count} 张），请完成后再操作"
+    return true
+  }
   private var backupPreflightJob: Job? = null
   private val _wordTemplateBusy = MutableStateFlow(false)
   val wordTemplateBusy = _wordTemplateBusy.asStateFlow()
@@ -101,13 +157,49 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
   private val _projectImportBusy = MutableStateFlow(false)
   val projectImportBusy = _projectImportBusy.asStateFlow()
 
+  private val _availableUpdate = MutableStateFlow<AvailableUpdate?>(null)
+  val availableUpdate = _availableUpdate.asStateFlow()
+  private val _checkingUpdate = MutableStateFlow(false)
+  val checkingUpdate = _checkingUpdate.asStateFlow()
+  fun dismissUpdate() { _availableUpdate.value = null }
+
+  fun checkUpdate(context: Context, manual: Boolean) {
+    if (_checkingUpdate.value) return
+    _checkingUpdate.value = true
+    val app = context.applicationContext
+    viewModelScope.launch {
+      try {
+        val release = withContext(Dispatchers.IO) {
+          val now = System.currentTimeMillis()
+          if (!manual && (!AppSettings.autoCheck(app) || !UpdateCheck.due(now, AppSettings.lastUpdateCheck(app)))) {
+            return@withContext null
+          }
+          // Throttle failed startup attempts as well. Manual checks always bypass the cooldown.
+          AppSettings.markUpdateCheck(app, now)
+          UpdateCheck.latest(BuildConfig.VERSION_NAME)?.takeIf {
+            manual || (AppSettings.autoCheck(app) && AppSettings.ignoredVersion(app) != it.version)
+          }
+        }
+        if (release != null) _availableUpdate.value = release
+        else if (manual) _errorMessage.value = "已是最新版本"
+      } catch (error: CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        if (manual) _errorMessage.value = "网络不可用，请稍后再试"
+      } finally {
+        _checkingUpdate.value = false
+      }
+    }
+  }
+
   fun prepareProjectImport(projectId: Long, context: Context, uri: Uri) {
+    if (pendingFileChanges()) return
     if (_projectImportBusy.value || _projectImport.value != null || _exportProgress.value != null || _backupPreflight.value != null || _wordTemplateBusy.value) return
     _projectImportBusy.value = true
     viewModelScope.launch {
       val file = File(context.cacheDir, "project_import_${UUID.randomUUID()}.zip")
       try {
-        savePendingNotesForImport()
+        savePendingNotes()
         val archive = withContext(Dispatchers.IO) {
           repository.cleanupOrphanedProjectImports(File(context.filesDir, "originals"))
           requireNotNull(context.contentResolver.openInputStream(uri)) { "无法读取所选文件" }.use { input ->
@@ -141,7 +233,7 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
     _projectImportBusy.value = true
     viewModelScope.launch {
       try {
-        savePendingNotesForImport()
+        savePendingNotes()
         val plan = withContext(Dispatchers.IO) { repository.previewProjectImport(pending.projectId, pending.archive, selectedDeviceIds) }
         _projectImport.value = pending.copy(plan = plan, mode = mode)
       } catch (error: Exception) {
@@ -170,12 +262,12 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
     _projectImportBusy.value = true
     viewModelScope.launch {
       try {
-        savePendingNotesForImport()
+        savePendingNotes()
         val result = repository.importProjectPackage(pending.archive, plan, mode,
           if (mode == ProjectImportMode.COMPLETE) incomingConclusions else emptySet(), File(context.filesDir, "originals"))
         _projectImport.value = null
         withContext(Dispatchers.IO) { pending.archive.file.delete() }
-        _errorMessage.value = "导入完成：新增 ${result.devicesAdded} 台设备，合并 ${result.devicesMerged} 台设备，新增 ${result.itemsAdded} 个取证项、${result.photosAdded} 张照片，跳过 ${result.duplicatePhotosSkipped} 张重复照片"
+        _errorMessage.value = "导入完成：新增 ${result.devicesAdded} 台设备，合并 ${result.devicesMerged} 台设备，新增 ${result.itemsAdded} 个取证项、${result.photosAdded} 张照片，恢复 ${result.photosRestored} 张原图，跳过 ${result.duplicatePhotosSkipped} 张重复照片"
       } catch (error: Exception) {
         if (error is CancellationException) throw error
         _projectImport.value = pending.copy(plan = null)
@@ -184,13 +276,20 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
     }
   }
 
-  private suspend fun savePendingNotesForImport() {
-    pendingNotes.toMap().forEach { (itemId, note) ->
+  private suspend fun savePendingNotes(ids: Set<Long>? = null) {
+    pendingNotes.filterKeys { ids == null || it in ids }.forEach { (itemId, note) ->
       noteJobs.remove(itemId)?.cancelAndJoin()
-      repository.updateNote(itemId, note)
+      try {
+        repository.updateNote(itemId, note)
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        setNoteStatus(itemId, SaveStatus.FAILED)
+        throw error
+      }
       if (pendingNotes[itemId] == note) {
         pendingNotes.remove(itemId)
-        setStatus(itemId, SaveStatus.SAVED)
+        setNoteStatus(itemId, SaveStatus.SAVED)
       }
     }
   }
@@ -237,6 +336,8 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
 
   fun observeDevice(deviceId: Long): Flow<DeviceWithItems?> = repository.observeDevice(deviceId)
 
+  fun observePhotoDevice(photoId: Long) = repository.observePhotoDevice(photoId)
+
   fun observeEvidenceItem(itemId: Long): Flow<EvidenceItemWithPhotos?> = repository.observeEvidenceItem(itemId)
 
   fun createProject(name: String, sLevel: Int, aLevel: Int, onCreated: (Long) -> Unit) {
@@ -274,8 +375,7 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
   }
 
   fun deleteProject(projectId: Long, onFinished: (Boolean) -> Unit) {
-    if (rejectDeletionDuringExport(onFinished)) return
-    viewModelScope.launch {
+    launchDeletion(onFinished) {
       runCatching { repository.deleteProject(projectId) }
         .onSuccess { result ->
           _errorMessage.value = deletionMessage("项目", result.photoCount, result.failedFileCount)
@@ -375,6 +475,7 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
   }
 
   fun prepareBackup(context: Context, directory: Uri, useSubdirectory: Boolean = true) {
+    if (pendingFileChanges()) return
     if (_exportProgress.value != null || _wordTemplateBusy.value || _projectImportBusy.value || _projectImport.value != null) {
       _errorMessage.value = "已有导出任务，请等待完成"
       return
@@ -448,11 +549,11 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
     )
   }
 
-  fun previewTemplateImport(context: Context, source: Uri, onFinished: (TemplateImportPreview?) -> Unit) {
+  fun previewTemplateImport(context: Context, source: Uri, onFinished: (PendingTemplateImport?) -> Unit) {
     viewModelScope.launch {
       runCatching {
         val packageData = withContext(Dispatchers.IO) { readTemplatePackage(context, source) }
-        repository.previewTemplateImport(packageData)
+        PendingTemplateImport(packageData, repository.previewTemplateImport(packageData))
       }.onSuccess(onFinished)
         .onFailure {
           showError("设备类型模板文件读取失败", it)
@@ -462,15 +563,15 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
   }
 
   fun importDeviceTypeTemplates(
-    context: Context,
-    source: Uri,
+    pending: PendingTemplateImport,
     conflictStrategy: TemplateConflictStrategy,
+    confirmedEmpty: Boolean,
     onFinished: (Boolean) -> Unit,
   ) {
     viewModelScope.launch {
       runCatching {
-        val packageData = withContext(Dispatchers.IO) { readTemplatePackage(context, source) }
-        repository.importDeviceTypes(packageData, conflictStrategy)
+        repository.importDeviceTypes(pending.data, conflictStrategy,
+          if (confirmedEmpty) pending.preview.emptiedTemplates.toSet() else emptySet())
       }.onSuccess { result ->
         _errorMessage.value = buildString {
           append("设备类型模板导入完成")
@@ -505,22 +606,121 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
     }
   }
 
-  fun updateConclusion(itemId: Long, conclusion: EvidenceConclusion) {
-    setStatus(itemId, SaveStatus.SAVING)
-    viewModelScope.launch {
-      runCatching { repository.updateConclusion(itemId, conclusion) }
-        .onSuccess { setStatus(itemId, SaveStatus.SAVED) }
-        .onFailure {
-          setStatus(itemId, SaveStatus.FAILED)
-          showError("核查结论保存失败", it)
-        }
+  private val _editing = MutableStateFlow(false)
+  val editing = _editing.asStateFlow()
+  private val _batchUndo = MutableStateFlow<EvidenceEdit?>(null)
+  val batchUndo = _batchUndo.asStateFlow()
+  private val _photoUndo = MutableStateFlow<EvidenceEdit?>(null)
+  val photoUndo = _photoUndo.asStateFlow()
+  private val _editNotice = MutableStateFlow<EvidenceEdit?>(null)
+  val editNotice = _editNotice.asStateFlow()
+
+  fun clearEditNotice(edit: EvidenceEdit) {
+    _editNotice.compareAndSet(edit, null)
+  }
+
+  private fun busyItems(): Set<Long> = buildSet {
+    addAll(pendingNotes.keys)
+    addAll(_saveStatuses.value.filterValues { it.blocksBatch }.keys)
+    _gallerySave.value?.let { add(it.itemId) }
+  }
+
+  suspend fun previewBatchEvidenceUpdate(
+    projectId: Long, group: BatchGroup, scopeIds: Set<Long>, selectedIds: Set<Long>,
+    note: String, conclusion: EvidenceConclusion?, sourceItemId: Long?,
+  ) = repository.previewBatchEvidenceUpdate(projectId, group, scopeIds, selectedIds,
+    note, conclusion, sourceItemId, busyItems())
+
+  fun applyBatchEvidenceUpdate(plan: BatchEvidencePlan, verified: Boolean, onApplied: () -> Unit) {
+    runEdit(plan.reviewedIds, onApplied = onApplied) {
+      repository.applyBatchEvidenceUpdate(plan, verified, busyItems())
     }
   }
+
+  fun movePhoto(photoId: Long, from: EvidenceItemWithPhotos, to: EvidenceItemWithPhotos) {
+    runEdit(setOf(from.item.id, to.item.id)) { repository.movePhoto(photoId, from, to) }
+  }
+
+  fun reorderPhotos(row: EvidenceItemWithPhotos, ids: List<Long>) {
+    runEdit(setOf(row.item.id)) { repository.reorderPhotos(row, ids) }
+  }
+
+  fun undoEdit(edit: EvidenceEdit) {
+    val slot = if (edit.kind == EditKind.BATCH) _batchUndo else _photoUndo
+    if (slot.value !== edit) return
+    clearEditNotice(edit)
+    runEdit(edit.itemIds) {
+      repository.undoEvidenceEdit(edit, busyItems())
+      slot.value = null
+      _errorMessage.value = "已撤销本次操作"
+      null
+    }
+  }
+
+  private fun runEdit(
+    ids: Set<Long>,
+    onApplied: () -> Unit = {},
+    action: suspend () -> EvidenceEdit?,
+  ) {
+    if (pendingFileChanges()) return
+    if (_exportProgress.value != null || _backupPreflight.value != null ||
+      _projectImportBusy.value || _projectImport.value != null) {
+      _errorMessage.value = "请先完成导入、导出或备份"
+      return
+    }
+    _editing.value = true
+    viewModelScope.launch {
+      try {
+        // A draft that finishes during the flush still invalidates the user's preview.
+        val alreadyBusy = busyItems().intersect(ids)
+        savePendingNotes(ids)
+        check(alreadyBusy.isEmpty() && busyItems().none { it in ids }) { "存在待保存的记录，请确认保存后重试" }
+        val edit = action()
+        if (edit != null) {
+          if (edit.kind == EditKind.BATCH) _batchUndo.value = edit else _photoUndo.value = edit
+          _editNotice.value = edit
+          onApplied()
+        }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        showError("未修改记录", error)
+      } finally {
+        _editing.value = false
+      }
+    }
+  }
+
+  fun updateConclusion(itemId: Long, conclusion: EvidenceConclusion) {
+    conclusionJobs.remove(itemId)?.cancel()
+    failedConclusions.remove(itemId)
+    changeSave(itemId) { copy(conclusion = SaveStatus.SAVING) }
+    conclusionJobs[itemId] = viewModelScope.launch {
+      try {
+        repository.updateConclusion(itemId, conclusion)
+        changeSave(itemId) { copy(conclusion = SaveStatus.SAVED) }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        failedConclusions[itemId] = conclusion
+        changeSave(itemId) { copy(conclusion = SaveStatus.FAILED) }
+        showError("核查结论保存失败", error)
+      } finally {
+        if (conclusionJobs[itemId] == currentCoroutineContext()[Job]) conclusionJobs.remove(itemId)
+      }
+    }
+  }
+
+  fun retryConclusion(itemId: Long) {
+    failedConclusions[itemId]?.let { updateConclusion(itemId, it) }
+  }
+
+  fun pendingNote(itemId: Long) = pendingNotes[itemId]
 
   fun updateNote(itemId: Long, note: String) {
     pendingNotes[itemId] = note
     noteJobs.remove(itemId)?.cancel()
-    setStatus(itemId, SaveStatus.SAVING)
+    setNoteStatus(itemId, SaveStatus.SAVING)
     noteJobs[itemId] = viewModelScope.launch {
       delay(NOTE_SAVE_DELAY_MS)
       persistNote(itemId, note)
@@ -537,53 +737,64 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
     pendingNotes.keys.toList().forEach(::flushNote)
   }
 
-  fun registerCapturedPhoto(itemId: Long, file: File, onSaved: () -> Unit, onFailed: () -> Unit) {
-    setStatus(itemId, SaveStatus.SAVING)
-    viewModelScope.launch {
-      runCatching {
-        val hash = withContext(Dispatchers.IO) { sha256(file) }
-        repository.registerPhoto(itemId, file, hash)
-      }.onSuccess {
-        setStatus(itemId, SaveStatus.SAVED)
-        onSaved()
-      }.onFailure {
-        withContext(Dispatchers.IO) { file.delete() }
-        setStatus(itemId, SaveStatus.FAILED)
-        showError("照片保存失败，请重试", it)
-        onFailed()
-      }
+  suspend fun registeredPhoto(file: File): PhotoEntity? = repository.registeredPhoto(file.absolutePath)
+  suspend fun discardCapture(file: File) = repository.discardCapture(file)
+
+  suspend fun registerCapturedPhoto(itemId: Long, file: File) {
+    changeSave(itemId) { copy(photo = SaveStatus.SAVING) }
+    try {
+      repository.commitCapture(itemId, file)
+      changeSave(itemId) { copy(photo = SaveStatus.SAVED) }
+    } catch (error: CancellationException) {
+      changeSave(itemId) { copy(photo = SaveStatus.IDLE) }
+      throw error
+    } catch (error: Exception) {
+      changeSave(itemId) { copy(photo = SaveStatus.FAILED) }
+      throw error // Keep the file available for retry in CameraScreen.
     }
   }
 
-  fun importPhotos(itemId: Long, context: Context, uris: List<Uri>, onFinished: () -> Unit) {
-    if (uris.isEmpty()) return
-    setStatus(itemId, SaveStatus.SAVING)
+  fun clearPhotoStatus(itemId: Long) = changeSave(itemId) { copy(photo = SaveStatus.IDLE) }
+
+  fun importPhotos(itemId: Long, context: Context, uris: List<Uri>) {
+    if (uris.isEmpty() || pendingFileChanges()) return
+    if (_exportProgress.value != null || _backupPreflight.value != null ||
+      _projectImportBusy.value || _projectImport.value != null) {
+      _errorMessage.value = "请等待导出或项目导入完成后再选择相册照片"
+      return
+    }
+    _gallerySave.value = GallerySave(itemId, uris.size)
+    changeSave(itemId) { copy(photo = SaveStatus.SAVING) }
     viewModelScope.launch {
       val copiedFiles = mutableListOf<File>()
-      runCatching {
-        val files = withContext(Dispatchers.IO) {
+      var committed = false
+      try {
+        val registrations = withContext(Dispatchers.IO) {
           uris.map { uri ->
-            copyImportedPhoto(context, itemId, uri).also(copiedFiles::add)
+            currentCoroutineContext().ensureActive()
+            val file = copyImportedPhoto(context, itemId, uri).also(copiedFiles::add)
+            PhotoRegistration(file, ProjectPackageImporter.sha256(file))
           }
         }
-        val registrations = files.map { file ->
-          PhotoRegistration(file, withContext(Dispatchers.IO) { sha256(file) })
+        withContext(NonCancellable) {
+          repository.registerPhotos(itemId, registrations)
+          committed = true
         }
-        repository.registerPhotos(itemId, registrations)
-      }.onSuccess {
-        setStatus(itemId, SaveStatus.SAVED)
-      }.onFailure {
-        withContext(Dispatchers.IO) { copiedFiles.forEach(File::delete) }
-        setStatus(itemId, SaveStatus.FAILED)
-        showError("照片导入失败，请重试", it)
+        changeSave(itemId) { copy(photo = SaveStatus.SAVED) }
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: Exception) {
+        changeSave(itemId) { copy(photo = SaveStatus.FAILED) }
+        showError("照片导入失败，请重新选择", error)
+      } finally {
+        if (!committed) withContext(NonCancellable + Dispatchers.IO) { copiedFiles.forEach(File::delete) }
+        _gallerySave.value = null
       }
-      onFinished()
     }
   }
 
   fun deletePhoto(photoId: Long, onFinished: (Boolean) -> Unit) {
-    if (rejectDeletionDuringExport(onFinished)) return
-    viewModelScope.launch {
+    launchDeletion(onFinished) {
       val deleted = runCatching { repository.deletePhoto(photoId) }
         .onFailure { showError("照片删除失败，请重试", it) }
         .isSuccess
@@ -607,8 +818,7 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
   }
 
   fun deleteDevice(deviceId: Long, onFinished: (Boolean) -> Unit) {
-    if (rejectDeletionDuringExport(onFinished)) return
-    viewModelScope.launch {
+    launchDeletion(onFinished) {
       runCatching { repository.deleteDevice(deviceId) }
         .onSuccess { result ->
           _errorMessage.value = deletionMessage("设备", result.photoCount, result.failedFileCount)
@@ -674,6 +884,7 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
   }
 
   private fun rejectDeletionDuringExport(onFinished: (Boolean) -> Unit): Boolean {
+    if (pendingFileChanges()) { onFinished(false); return true }
     if (_exportProgress.value == null && _backupPreflight.value == null && !_projectImportBusy.value && _projectImport.value == null) return false
     _errorMessage.value = "正在检查备份或导出，为保护照片完整性，请完成或取消后再删除"
     onFinished(false)
@@ -693,6 +904,7 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
     produce: suspend (File, (Int, String) -> Unit) -> T,
     successMessage: (T) -> String,
   ) {
+    if (pendingFileChanges()) return
     if (_exportProgress.value != null || _backupPreflight.value != null || _wordTemplateBusy.value || _projectImportBusy.value || _projectImport.value != null) {
       _errorMessage.value = "已有导出或备份确认任务，请完成或取消后重试"
       return
@@ -703,19 +915,8 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
       val temporaryFile = File(context.cacheDir, "export_${UUID.randomUUID()}.tmp")
       try {
         // Save pending edits before taking the export snapshot; never silently omit unsaved notes.
-        pendingNotes.toMap().forEach { (itemId, note) ->
-          noteJobs.remove(itemId)?.cancel()
-          try {
-            repository.updateNote(itemId, note)
-          } catch (throwable: Throwable) {
-            setStatus(itemId, SaveStatus.FAILED)
-            throw throwable
-          }
-          if (pendingNotes[itemId] == note) {
-            pendingNotes.remove(itemId)
-            setStatus(itemId, SaveStatus.SAVED)
-          }
-        }
+        savePendingNotes()
+        conclusionJobs.values.toList().forEach { it.join() }
         val result = withContext(Dispatchers.IO) {
           val job = currentCoroutineContext()
           fun progress(percent: Int, message: String) {
@@ -737,11 +938,10 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
             beforeWrite = beforeWrite,
             onProgress = { value, message -> progress(75 + value * 25 / 100, message) },
           )
-          summary
+          val actualName = runCatching { DocumentFile.fromSingleUri(context, target)?.name }.getOrNull() ?: fileName()
+          VerifiedExport(target, targetDirectory, actualName, temporaryFile.length(), mimeType, successMessage(summary))
         }
-        val message = successMessage(result)
-        if (kind == ExportKind.BACKUP) _backupSuccessMessage.value = message
-        else _errorMessage.value = message
+        _verifiedExport.value = result
       } catch (throwable: Throwable) {
         val cleaned = withContext(NonCancellable + Dispatchers.IO) {
           destination?.let { uri ->
@@ -762,26 +962,30 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
     _errorMessage.value = null
   }
 
-  fun clearBackupSuccessMessage() {
-    _backupSuccessMessage.value = null
-  }
-
   private suspend fun persistNote(itemId: Long, note: String) {
-    runCatching { repository.updateNote(itemId, note) }
-      .onSuccess {
-        if (pendingNotes[itemId] == note) {
-          pendingNotes.remove(itemId)
-          noteJobs.remove(itemId)
-          setStatus(itemId, SaveStatus.SAVED)
-        }
-      }.onFailure {
-        setStatus(itemId, SaveStatus.FAILED)
-        showError("备注保存失败，请重试", it)
+    try {
+      repository.updateNote(itemId, note)
+      currentCoroutineContext().ensureActive()
+      if (pendingNotes[itemId] == note) {
+        pendingNotes.remove(itemId)
+        noteJobs.remove(itemId)
+        setNoteStatus(itemId, SaveStatus.SAVED)
       }
+    } catch (error: CancellationException) {
+      throw error
+    } catch (error: Exception) {
+      currentCoroutineContext().ensureActive()
+      setNoteStatus(itemId, SaveStatus.FAILED)
+      showError("备注保存失败，请重试", error)
+    }
   }
 
-  private fun setStatus(itemId: Long, status: SaveStatus) {
-    _saveStatuses.value = _saveStatuses.value + (itemId to status)
+  private fun setNoteStatus(itemId: Long, status: SaveStatus) =
+    changeSave(itemId) { copy(note = status) }
+
+  private fun changeSave(itemId: Long, update: ItemSaves.() -> ItemSaves) {
+    val current = _saveStatuses.value
+    _saveStatuses.value = current + (itemId to (current[itemId] ?: ItemSaves()).update())
   }
 
   private fun showError(prefix: String, throwable: Throwable) {
@@ -792,9 +996,15 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
     requireNotNull(context.contentResolver.openInputStream(source)) { "无法读取所选文件" }
       .bufferedReader(Charsets.UTF_8)
       .use { reader ->
-        val text = reader.readText()
-        require(text.length <= MAX_TEMPLATE_FILE_CHARS) { "模板文件过大" }
-        TemplateTransfer.decode(text)
+        val text = StringBuilder()
+        val chunk = CharArray(8192)
+        while (true) {
+          val count = reader.read(chunk)
+          if (count < 0) break
+          require(text.length + count <= MAX_TEMPLATE_FILE_CHARS) { "模板文件过大" }
+          text.append(chunk, 0, count)
+        }
+        TemplateTransfer.decode(text.toString())
       }
 
   private fun deletionMessage(target: String, photoCount: Int, failedFileCount: Int): String =
@@ -803,19 +1013,6 @@ class EvidenceViewModel(private val repository: DataRepository) : ViewModel() {
     } else {
       "${target}已删除，但有 $failedFileCount 个照片文件未能清理"
     }
-
-  private fun sha256(file: File): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().buffered().use { input ->
-      val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-      while (true) {
-        val read = input.read(buffer)
-        if (read < 0) break
-        digest.update(buffer, 0, read)
-      }
-    }
-    return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
-  }
 
   private companion object {
     const val MAX_TEMPLATE_FILE_CHARS = 5_000_000

@@ -102,12 +102,12 @@ internal fun ProjectImportDialog(
           item {
             Text(if (mode == ProjectImportMode.COMPLETE) "完整导入" else "仅导入图片与备注", style = MaterialTheme.typography.titleSmall)
             Text("新增 ${plan.devices.count { it.targetDeviceId == null }} 台设备，合并 ${plan.devices.count { it.targetDeviceId != null }} 台设备；新增 ${plan.items.count { it.targetItemId == null }} 个取证项。")
-            Text("新增 ${plan.photosToImport.size} 张照片，跳过 ${plan.duplicatePhotoCount} 张同项重复照片。")
+            Text("新增 ${plan.photosToImport.size - plan.repairs.size} 张照片，恢复 ${plan.restoredCount} 张缺失或损坏的原图，跳过 ${plan.duplicatePhotoCount} 张同项重复照片。")
             Text("原有照片保留，备注以空行分隔追加并避免重复；本机已有取证项的配置保持原样。", style = MaterialTheme.typography.bodySmall)
             if (mode == ProjectImportMode.PHOTOS_AND_NOTES) {
               Text("已有取证项的符合程度保持不变；新增取证项使用默认“符合”。", style = MaterialTheme.typography.bodySmall)
             } else {
-              Text("本机没有照片且备注为空的取证项，采用导入符合程度；有照片或备注且结论冲突时，默认保留本机结论。", style = MaterialTheme.typography.bodySmall)
+              Text("本机有证据、标为不符合或不适用的项默认保留结论。来源空白不覆盖，其他冲突可逐项选择。", style = MaterialTheme.typography.bodySmall)
             }
           }
           items(plan.devices, key = { "device_${it.sourceDevice.id}" }) { action ->

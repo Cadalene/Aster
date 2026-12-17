@@ -116,14 +116,52 @@ class ProjectPackageImporterTest {
     assertArrayEquals(original.readBytes(), File(localItem().photos.single().path).readBytes())
   }
 
-  @Test fun conclusionOnlyLocalChangeIsUnmodifiedAndIncomingConclusionWins() = runBlocking {
+  @Test fun conclusionOnlyLocalChangeIsProtectedUnlessExplicitlyChanged() = runBlocking {
     repository.updateConclusion(item, EvidenceConclusion.NOT_APPLICABLE)
     val source = archive()
+    val plan = repository.previewProjectImport(project, source, setOf(50))
+    assertEquals(1, plan.conflicts.size)
+    repository.importProjectPackage(source, plan, ProjectImportMode.COMPLETE, emptySet(), originals)
+    assertEquals(EvidenceConclusion.NOT_APPLICABLE, localItem().item.conclusion)
+    assertEquals("导入备注", localItem().item.note)
+    val next = repository.previewProjectImport(project, source, setOf(50))
+    repository.importProjectPackage(source, next, ProjectImportMode.COMPLETE, setOf(SourceItemKey(50,100)), originals)
+    assertEquals(EvidenceConclusion.NON_COMPLIANT, localItem().item.conclusion)
+  }
+
+  @Test fun emptyIncomingCannotClearManualFailure() = runBlocking {
+    repository.updateConclusion(item, EvidenceConclusion.NON_COMPLIANT)
+    val data = incoming()
+    val first = data.devices.first()
+    val row = first.items.first()
+    val blank = row.copy(item = row.item.copy(isCompliant = true, note = ""), photos = emptyList())
+    val source = archive(data.copy(devices = listOf(first.copy(items = listOf(blank)))))
     val plan = repository.previewProjectImport(project, source, setOf(50))
     assertTrue(plan.conflicts.isEmpty())
     repository.importProjectPackage(source, plan, ProjectImportMode.COMPLETE, emptySet(), originals)
     assertEquals(EvidenceConclusion.NON_COMPLIANT, localItem().item.conclusion)
-    assertEquals("导入备注", localItem().item.note)
+  }
+
+  @Test fun restoresMissingFileWithoutDuplicatingPhotoIdentity() = runBlocking {
+    val local = File(directory, "missing.png")
+    original.copyTo(local)
+    val photoId = repository.commitCapture(item, local)
+    assertEquals(photoId, repository.commitCapture(item, local))
+    assertFalse(repository.discardCapture(local))
+    val another = File(directory, "another.png")
+    original.copyTo(another)
+    val secondId = repository.commitCapture(item, another)
+    another.writeText("damaged")
+    assertTrue(local.delete())
+    val source = archive()
+    val plan = repository.previewProjectImport(project, source, setOf(50))
+    assertEquals(1, plan.repairs.size)
+    val result = repository.importProjectPackage(source, plan, ProjectImportMode.COMPLETE, emptySet(), originals)
+    assertEquals(2, result.photosRestored)
+    val restored = localItem().orderedPhotos
+    assertEquals(listOf(photoId, secondId), restored.map { it.id })
+    assertEquals(2, restored.map { it.path }.distinct().size)
+    restored.forEach { assertArrayEquals(original.readBytes(), File(it.path).readBytes()) }
   }
 
   @Test fun photosAndNotesModePreservesExistingConclusionAndDefaultsNewItems() = runBlocking {

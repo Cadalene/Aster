@@ -101,7 +101,29 @@
     return { text: text.trim(), refs: refs.filter(Boolean) };
   }
 
-  async function parseDocx(file, docId, progress = () => {}) {
+  // Aster writes outline levels 0/1/2. Keep the original two-level mapping for preview overrides.
+  function asterLayout(doc) {
+    const headings = doc.blocks.filter(b => b.text && [0,1,2].includes(b.level));
+    const start = headings.findIndex((b,i) => b.level === 0 && headings[i+1]?.level === 1 && headings[i+2]?.level === 2);
+    if (start < 0 || headings.slice(start+1).some(b => b.level === 0)) return null;
+    const title = headings[start];
+    const project = structuredClone(doc);
+    project.projectName = title.text;
+    const first = project.blocks.findIndex(b => b.id === title.id);
+    const skipped = project.blocks.slice(0, first).filter(b => b.sourceIndex > 0);
+    if (skipped.length) project.warnings.push(`项目标题前有 ${skipped.length} 段封面或模板内容，三级模式不导入这些段落，请核对。`);
+    project.blocks.forEach((block, index) => {
+      if (index <= first) { block.role = 'ignore'; return; }
+      if (!block.text || ![1,2].includes(block.level)) return;
+      block.role = block.level === 1 ? 'device' : 'item';
+      block.name = block.originalName = block.text;
+      block.note = '';
+      block.typeName = block.role === 'device' ? typeFor(block.text) : '';
+      block.isKeyScreenshot = block.role === 'item';
+    });
+    return project;
+  }
+  async function parseDocx(file, docId, progress = () => {}, layout = 'auto') {
     if (!/\.docx$/i.test(file.name)) throw Error(`${file.name}：请选择 .docx 文件`);
     if (file.size > MAX_FILE) throw Error('单个 Word 文件不能超过 200 MiB，请拆分后导入');
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -156,7 +178,7 @@
       if (inTable) reason = '此内容来自表格，请核对标题和图片归属';
       const label = role === 'device' ? cleanName(text) : shortLabel ? cleanName(text.slice(0, colon.index)) : cleanName(text);
       const note = role === 'item' && shortLabel ? text.slice(colon.index + 1).trim() : '';
-      const block = { id: `${docId}-p${index}`, sourceIndex: index + 1, text, role, name: label, originalName: label, note,
+      const block = { id: `${docId}-p${index}`, sourceIndex: index + 1, level, text, role, name: label, originalName: label, note,
         typeName: role === 'device' ? typeFor(text) : '', conclusion: 'compliant', images: [], issues: [], reason, reviewed: !reason, targetDevice: null };
       for (const ref of refs) {
         imageRefs++;
@@ -193,7 +215,7 @@
     const unused = Object.values(zip.files).filter(e => !e.dir && /^word\/media\//.test(e.name) && !targetAssets.has(e.name));
     if (unused.length) doc.warnings.push(`文档中还有 ${unused.length} 个未在正文引用的媒体文件（可能来自页眉、页脚或其他对象），请检查原 Word。`);
     if (descendants(root, NS.w, 'object').length) doc.warnings.push('文档包含嵌入对象，工具仅提取正文文字与可关联图片，请检查原 Word 中的对象。');
-    return { doc, assets, imageRefs };
+    return { doc: layout === 'regular' ? doc : asterLayout(doc) || doc, assets, imageRefs };
   }
 
   function buildModel(docs, defaultConclusion = 'compliant') {
@@ -279,5 +301,5 @@
       used.add(normalize(r.from)); return { from: cleanName(r.from), to: cleanName(r.to) };
     });
   }
-  global.AsterWordCore = { NS, MAX_FILE, normalize, cleanName, safeSegment, appendNote, xml, sha256, inspectZip, resolveTarget, parseDocx, buildModel, uniqueNames, validateRules, typeFor };
+  global.AsterWordCore = { NS, MAX_FILE, normalize, cleanName, safeSegment, appendNote, xml, sha256, inspectZip, resolveTarget, parseDocx, asterLayout, buildModel, uniqueNames, validateRules, typeFor };
 })(globalThis);

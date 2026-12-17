@@ -34,6 +34,7 @@ data class ProjectImportItem(
   val updatedAt: Long,
   val photos: List<ProjectImportPhoto>,
 ) {
+  val state get() = EvidenceState(conclusion, note, photos.size, isKeyScreenshot)
   val conclusion: EvidenceConclusion
     get() = when {
       isNotApplicable -> EvidenceConclusion.NOT_APPLICABLE
@@ -91,7 +92,10 @@ data class ProjectImportPlan(
   val photosToImport: List<SourcePhotoKey>,
   val duplicatePhotoCount: Int,
   val localSnapshot: List<DeviceWithItems>,
-)
+  val repairs: Map<SourcePhotoKey, List<PhotoEntity>> = emptyMap(),
+) {
+  val restoredCount get() = repairs.values.sumOf { it.size }
+}
 
 data class SourceItemKey(val deviceId: Long, val itemId: Long)
 
@@ -106,6 +110,7 @@ object ProjectImportPlanner {
     val itemActions = mutableListOf<ProjectImportItemAction>()
     val conflicts = mutableListOf<ProjectImportConclusionConflict>()
     val photoKeys = mutableListOf<SourcePhotoKey>()
+    val repairs = mutableMapOf<SourcePhotoKey, List<PhotoEntity>>()
     var duplicatePhotos = 0
 
     archive.devices.forEach { incomingDevice ->
@@ -142,25 +147,41 @@ object ProjectImportPlanner {
         if (targetItemId == null) usedItemNames += normalizedProjectImportName(destinationItemName)
         itemActions += ProjectImportItemAction(incomingDevice.id, incomingItem, targetItemId, destinationItemName, renamedItem)
 
-        if (localMatch != null && (localMatch.photos.isNotEmpty() || localMatch.item.note.isNotBlank()) &&
-          localMatch.item.conclusion != incomingItem.conclusion
-        ) {
+        if (localMatch != null && localMatch.state.conflictsWith(incomingItem.state)) {
           conflicts += ProjectImportConclusionConflict(
             incomingDevice.id, incomingItem.id, target!!.device.name, localMatch.item.name,
             localMatch.item.conclusion, incomingItem.conclusion,
           )
         }
-        val existingHashes = localMatch?.photos.orEmpty().mapTo(mutableSetOf()) { it.sha256.trim().lowercase(Locale.ROOT).ifBlank { ProjectPackageImporter.sha256(File(it.path)) } }
-        incomingItem.photos.sortedBy { it.sortOrder }.forEach { photo ->
-          if (!existingHashes.add(photo.sha256)) {
+        // Recheck only matching originals. A stale database hash must not hide a recoverable file.
+        val localByHash = localMatch?.photos.orEmpty().groupBy { photo ->
+          photo.sha256.trim().lowercase(Locale.ROOT).ifBlank {
+            val file = File(photo.path)
+            if (file.isFile && file.length() > 0) ProjectPackageImporter.sha256(file) else ""
+          }
+        }
+        val seenHashes = mutableSetOf<String>()
+        incomingItem.photos.sortedBy { it.sortOrder }.forEach photoLoop@ { photo ->
+          if (!seenHashes.add(photo.sha256)) {
             duplicatePhotos++
-          } else {
-            photoKeys += SourcePhotoKey(incomingDevice.id, incomingItem.id, photo.id)
+            return@photoLoop
+          }
+          val key = SourcePhotoKey(incomingDevice.id, incomingItem.id, photo.id)
+          val matches = localByHash[photo.sha256].orEmpty()
+          val broken = matches.filter {
+            val file = File(it.path)
+            !file.isFile || file.length() != photo.fileSize ||
+              ProjectPackageImporter.sha256(file) != photo.sha256
+          }
+          when {
+            broken.isNotEmpty() -> { repairs[key] = broken; photoKeys += key }
+            matches.isNotEmpty() -> duplicatePhotos++
+            else -> photoKeys += key
           }
         }
       }
     }
-    return ProjectImportPlan(projectId, deviceActions, itemActions, conflicts, photoKeys, duplicatePhotos, localDevices)
+    return ProjectImportPlan(projectId, deviceActions, itemActions, conflicts, photoKeys, duplicatePhotos, localDevices, repairs)
   }
 
   private fun uniqueImportName(base: String, used: Set<String>): String {
@@ -185,6 +206,7 @@ data class ProjectImportResult(
   val duplicatePhotosSkipped: Int,
   val notesAdded: Int,
   val conclusionsUpdated: Int,
+  val photosRestored: Int = 0,
 )
 
 object ProjectPackageImporter {

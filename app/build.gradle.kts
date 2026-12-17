@@ -8,8 +8,12 @@ plugins {
 }
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
+// Debug verification does not need access to local release material.
+val debugOnly = gradle.startParameter.taskNames.let { tasks ->
+    tasks.isNotEmpty() && tasks.all { it.substringAfterLast(':').contains("Debug") }
+}
 val keystoreProperties = Properties().apply {
-    if (keystorePropertiesFile.exists()) {
+    if (!debugOnly && keystorePropertiesFile.exists()) {
         keystorePropertiesFile.inputStream().use(::load)
     }
 }
@@ -21,12 +25,12 @@ android {
         applicationId = "com.walter.dengbaoevidence"
         minSdk = 26
         targetSdk = 36
-        versionCode = 45
-        versionName = "1.14.3"
+        versionCode = 46
+        versionName = "2.0.0"
     }
 
     signingConfigs {
-        if (keystorePropertiesFile.exists()) {
+        if (!debugOnly && keystorePropertiesFile.exists()) {
             create("release") {
                 storeFile = rootProject.file(requireNotNull(keystoreProperties.getProperty("storeFile")))
                 storePassword = requireNotNull(keystoreProperties.getProperty("storePassword"))
@@ -55,7 +59,7 @@ android {
     buildFeatures {
       compose = true
       aidl = false
-      buildConfig = false
+      buildConfig = true
       shaders = false
     }
 

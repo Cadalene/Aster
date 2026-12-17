@@ -19,7 +19,8 @@ async function buildFixture() {
   for(const [d,device] of data.devices.entries()) {
     device.id=(d+1)*11;device.createdAt=1600000000200+d;device.requiresEvidence=d===0;device.extraDeviceField='保留字段';
     for(const [i,item] of device.items.entries()) {
-      item.id+=100; item.displayOrder=i*2;item.wordOrder=item.isKeyScreenshot?7:null;
+      item.id+=100; item.displayOrder=i*2;item.wordOrder=item.isKeyScreenshot && d===0?7:null;
+      if(i===1 && d===1) { item.isKeyScreenshot=true; item.wordOrder=null; }
       item.verificationMethod='核查方式\n保留 <内容>';item.updatedAt=1610000000000+i;
       item.isTemporary=false;item.excludedFromProgress=i===2;
       if(i===1){item.isNotApplicable=true;item.isCompliant=true;item.isRecorded=true;}

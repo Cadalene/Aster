@@ -123,7 +123,7 @@
         const changed = source && (group.length > 1 || first.name !== source.name || note !== source.note || isKeyScreenshot !== source.isKeyScreenshot ||
           (conclusion !== 'noncompliant') !== source.isCompliant || isNotApplicable !== source.isNotApplicable);
         return { ...source, id, name: first.name, displayOrder: source?.displayOrder ?? index, isKeyScreenshot,
-          wordOrder: isKeyScreenshot ? source?.wordOrder ?? source?.displayOrder ?? index : source?.wordOrder ?? null,
+          wordOrder: source ? source.wordOrder : isKeyScreenshot ? index : null,
           excludedFromProgress: source?.excludedFromProgress ?? (first.name === '其他'), isTemporary: source?.isTemporary ?? true,
           isCompliant: conclusion !== 'noncompliant', isNotApplicable, note, verificationMethod: source?.verificationMethod ?? '', updatedAt: changed || !source ? now : source.updatedAt,
           isRecorded: isNotApplicable || !!note.trim() || photos.length > 0, photos };

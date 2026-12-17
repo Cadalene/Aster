@@ -201,11 +201,29 @@ class DataRepositoryTest {
     assertEquals(beforeDevice, preview.devices.single().device.id)
     assertEquals(1, repository.applyProjectSupplements(preview))
     assertTrue(runCatching { repository.applyProjectSupplements(preview) }.isFailure)
+    assertEquals(requireNotNull(dao.getDeviceWithItems(newDevice)).orderedItems.map { it.item.name },
+      requireNotNull(dao.getDeviceWithItems(beforeDevice)).orderedItems.map { it.item.name })
     val supplemented = requireNotNull(dao.getDeviceWithItems(beforeDevice)).items.associateBy { it.item.id }
     assertEquals(before, supplemented.filterKeys { it in before })
     assertEquals(1, supplemented.values.count { it.item.name == "S3 附加项" })
     repository.updateProjectDetails(project, "新名称", 2, 2)
     assertEquals(supplemented, requireNotNull(dao.getDeviceWithItems(beforeDevice)).items.associateBy { it.item.id })
+  }
+
+  @Test fun clearingTemplateRequiresAnExplicitPreviewAndOverviewCannotBeDeleted() = runBlocking {
+    val type = repository.createDeviceType("Linux")
+    repository.addTemplateItem(type, "核查")
+    val data = TemplateTransfer.decode("""{"formatVersion":1,"templates":[{"name":"Linux","items":[]}]}""")
+    val preview = repository.previewTemplateImport(data)
+    assertEquals(listOf("Linux"), preview.emptiedTemplates)
+    assertTrue(runCatching { repository.importDeviceTypes(data, TemplateConflictStrategy.OVERWRITE) }.isFailure)
+    assertEquals(2, database.evidenceDao().getDeviceType(type)!!.items.size)
+    repository.importDeviceTypes(data, TemplateConflictStrategy.OVERWRITE, preview.emptiedTemplates.toSet())
+    assertEquals("其他", database.evidenceDao().getDeviceType(type)!!.items.single().name)
+    val project = repository.createProject("整体")
+    val overview = database.evidenceDao().getDevices(project).single().device
+    assertTrue(runCatching { repository.deleteDevice(overview.id) }.isFailure)
+    assertEquals(overview, database.evidenceDao().getDevice(overview.id))
   }
 
   @Test

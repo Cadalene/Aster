@@ -27,7 +27,7 @@ async function run() {
       items: [
         { id: 1, name: 'Policy', displayOrder: 0, isRecorded: true, isCompliant: true, isKeyScreenshot: true, photos },
         { id: 2, name: 'Empty', displayOrder: 1, isRecorded: false, isCompliant: true, photos: [] },
-        { id: 3, name: 'Failed', displayOrder: 2, isRecorded: true, isCompliant: false, note: 'Failed check', photos: [] },
+        { id: 3, name: 'Failed', displayOrder: 2, isRecorded: false, isCompliant: false, note: '', photos: [] },
         { id: 4, name: 'Not applicable', displayOrder: 3, isRecorded: true, isCompliant: true, isNotApplicable: true, photos: [] },
       ],
     }],
@@ -145,8 +145,28 @@ async function run() {
     const mobileViewport = await page.locator('#modal-viewport').boundingBox();
     assert.ok(mobileViewport.x >= 0 && mobileViewport.x + mobileViewport.width <= 390);
     await page.locator('#modal-close').click();
+    const { pathToFileURL } = require('node:url');
+    const relative = 'originals/Linux/服务器#01/图#1%.png';
+    const target = path.join(reportDir,relative);
+    fs.mkdirSync(path.dirname(target),{recursive:true});
+    fs.writeFileSync(target,Buffer.from(photos[0].thumbnailPath.split(',')[1],'base64'));
+    photos[0].browserPath = relative;
+    photos[1].originalPath = 'originals/missing#2.png';
+    const testHtml = fs.readFileSync(path.join(root,'app/src/main/assets/project_viewer.html'),'utf8')
+      .replace('<script src="data.js"></script>', '<script>window.EVIDENCE_EXPORT = '+JSON.stringify(data)+';</script>');
+    const testPath = path.join(reportDir,'hash-path.html');
+    fs.writeFileSync(testPath,testHtml);
+    await page.goto(pathToFileURL(testPath).href);
+    await page.locator('.photo').first().click();
+    await page.locator('#modal-image').evaluate(img=>img.decode());
+    assert.equal(await page.locator('#modal-image').getAttribute('src'),relative.split('/').map(encodeURIComponent).join('/'));
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(()=>document.querySelector('#modal-caption').textContent.includes('缩略图'));
+    await page.keyboard.press('Escape');
+    await page.locator('[data-device-id="2"]').click();
+    assert.doesNotMatch(await page.locator('#content').innerText(),/关键截图完整/);
     assert.deepEqual(errors, []);
-    console.log('PASS: compact header, overlay type filtering and multi-select, project information, laptop preview space, conclusion filters exclude unrecorded items, badges, removed download, wheel zoom, 1:1 drag, bounds, keyboard navigation, reset, responsive controls, no JS errors');
+    console.log('PASS: compact header, overlay type filtering and multi-select, project information, laptop preview space, blank defaults excluded from compliance, unrecorded failures included, # paths and thumbnail fallback, badges, removed download, wheel zoom, 1:1 drag, bounds, keyboard navigation, reset, responsive controls, no JS errors');
   } finally {
     await browser.close();
   }

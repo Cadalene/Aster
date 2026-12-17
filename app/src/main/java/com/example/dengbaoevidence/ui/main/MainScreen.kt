@@ -88,7 +88,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -140,7 +139,10 @@ import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlin.math.roundToInt
+import com.example.dengbaoevidence.data.EvidenceFilter
+import com.example.dengbaoevidence.data.hasScreenshotRequirement
+import com.example.dengbaoevidence.data.isProjectOverview
+import com.example.dengbaoevidence.data.progressPercent
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val PageBackground: Color
@@ -257,11 +259,18 @@ fun ProjectScreen(
   onBack: () -> Unit,
   onOpenDevice: (Long) -> Unit,
   onBrowseEvidence: () -> Unit,
+  onOpenMissing: (Long) -> Unit = onOpenDevice,
+  onCreateTemplate: (Long) -> Unit = {},
+  onImportTemplate: () -> Unit = {},
 ) {
-  val project by viewModel.observeProject(projectId).collectAsStateWithLifecycle(initialValue = null)
-  val devices by viewModel.observeDevices(projectId).collectAsStateWithLifecycle(initialValue = emptyList())
+  val project by remember(viewModel, projectId) { viewModel.observeProject(projectId) }.collectAsStateWithLifecycle(initialValue = null)
+  val devices by remember(viewModel, projectId) { viewModel.observeDevices(projectId) }.collectAsStateWithLifecycle(initialValue = emptyList())
   val templates by viewModel.deviceTypes.collectAsStateWithLifecycle()
-  val selectableTemplates = templates.filterNot { it.template.isSystemTemplate }
+  val loaded by viewModel.templatesLoaded.collectAsStateWithLifecycle()
+  val selectableTemplates = remember(templates) { templates.filterNot { it.template.isSystemTemplate } }
+  var newTemplate by rememberSaveable { mutableStateOf(false) }
+  var missingPicker by rememberSaveable { mutableStateOf(false) }
+  val missingDevices = remember(devices) { devices.filter { it.missingKeyScreenshotCount > 0 } }
   val context = LocalContext.current
   val deviceListState = rememberLazyListState()
   val restoreScrollPosition = remember(projectId) { mutableStateOf(false) }
@@ -275,7 +284,7 @@ fun ProjectScreen(
   var showExportSheet by rememberSaveable { mutableStateOf(false) }
   var showDeleteExportReminder by rememberSaveable { mutableStateOf(false) }
   var showDeleteFinalDialog by rememberSaveable { mutableStateOf(false) }
-  var deletingProject by rememberSaveable(projectId) { mutableStateOf(false) }
+  var deletingProject by remember(projectId) { mutableStateOf(false) }
   val exportState by viewModel.exportProgress.collectAsStateWithLifecycle()
   val projectImport by viewModel.projectImport.collectAsStateWithLifecycle()
   val importBusy by viewModel.projectImportBusy.collectAsStateWithLifecycle()
@@ -300,13 +309,13 @@ fun ProjectScreen(
   }
 
   LaunchedEffect(projectId) {
-    snapshotFlow { deviceListState.firstVisibleItemIndex to deviceListState.firstVisibleItemScrollOffset }
-      .distinctUntilChanged()
-      .collect { (index, offset) ->
-        if (restoreScrollPosition.value) {
-          AppSettings.setProjectListScrollPosition(context, projectId, index, offset)
-        }
-      }
+    snapshotFlow {
+      if (restoreScrollPosition.value && !deviceListState.isScrollInProgress)
+        deviceListState.firstVisibleItemIndex to deviceListState.firstVisibleItemScrollOffset
+      else null
+    }.distinctUntilChanged().collect { position ->
+      position?.let { (index, offset) -> AppSettings.setProjectListScrollPosition(context, projectId, index, offset) }
+    }
   }
 
   fun openDeviceFromProject(deviceId: Long) {
@@ -411,7 +420,12 @@ fun ProjectScreen(
           )
         }
       } else {
-        item(key = "overview") { ProjectOverview(devices) }
+        item(key = "overview") {
+          ProjectOverview(devices) {
+            if (missingDevices.size == 1) onOpenMissing(missingDevices.single().device.id)
+            else missingPicker = true
+          }
+        }
         item(key = "devices_label") {
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -464,13 +478,43 @@ fun ProjectScreen(
     )
   }
 
+  if (missingPicker) {
+    AlertDialog(
+      onDismissRequest = { missingPicker = false },
+      title = { Text("缺关键截图的设备") },
+      text = {
+        LazyColumn(Modifier.heightIn(max = 420.dp)) {
+          items(missingDevices, key = { it.device.id }) { row ->
+            TextButton(onClick = { missingPicker = false; onOpenMissing(row.device.id) }) {
+              Text("${row.device.name} · 缺 ${row.missingKeyScreenshotCount} 项")
+            }
+          }
+        }
+      },
+      confirmButton = { TextButton(onClick = { missingPicker = false }) { Text("关闭") } },
+    )
+  }
+  if (newTemplate) {
+    NameDialog("新建设备类型模板", "设备类型名称", "创建", onDismiss = { newTemplate = false },
+      onConfirm = { name ->
+        newTemplate = false
+        viewModel.createDeviceType(name, onCreated = onCreateTemplate)
+      })
+  }
   if (showCreateDialog) {
     CreateDeviceDialog(
+      loaded = loaded,
+      lastId = remember(projectId) { AppSettings.lastTemplateId(context, projectId) },
+      onCreateTemplate = { showCreateDialog = false; newTemplate = true },
+      onImportTemplate = { showCreateDialog = false; onImportTemplate() },
       templates = selectableTemplates,
       onDismiss = { showCreateDialog = false },
       onConfirm = { name, templateId ->
         showCreateDialog = false
-        viewModel.createDevice(projectId, name, templateId, onOpenDevice)
+        viewModel.createDevice(projectId, name, templateId) { deviceId ->
+          AppSettings.setLastTemplate(context, projectId, templateId)
+          onOpenDevice(deviceId)
+        }
       },
     )
   }
@@ -650,7 +694,7 @@ private fun ProjectExportProgress(title: String, progress: Int, message: String)
 }
 
 @Composable
-private fun ProjectOverview(devices: List<DeviceWithItems>) {
+private fun ProjectOverview(devices: List<DeviceWithItems>, onMissing: () -> Unit) {
   val colors = MaterialTheme.colorScheme
   val evidenceColors = LocalEvidenceColors.current
   val spacing = LocalSpacing.current
@@ -679,8 +723,11 @@ private fun ProjectOverview(devices: List<DeviceWithItems>) {
         )
         Text(
           buildAnnotatedString {
-            append((progress * 100).roundToInt().toString())
-            withStyle(SpanStyle(fontSize = MaterialTheme.typography.labelSmall.fontSize)) { append("%") }
+            val percent = progressPercent(recorded, total)
+            if (percent == null) append("—") else {
+              append(percent.toString())
+              withStyle(SpanStyle(fontSize = MaterialTheme.typography.labelSmall.fontSize)) { append("%") }
+            }
           },
           modifier = Modifier.widthIn(max = 57.dp),
           style = MaterialTheme.typography.titleMedium.tabular(),
@@ -692,6 +739,7 @@ private fun ProjectOverview(devices: List<DeviceWithItems>) {
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
         Text(
           buildAnnotatedString {
+            if (total == 0) { append("暂无计入进度的取证项"); return@buildAnnotatedString }
             append("已记录 ")
             withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(recorded.toString()) }
             append(" 项，共 $total 项")
@@ -700,11 +748,13 @@ private fun ProjectOverview(devices: List<DeviceWithItems>) {
         )
         OverviewStat("${devices.size} 台设备", colors.primary, colors.onSurfaceVariant)
         if (missing > 0) {
-          OverviewStat("$missing 台缺关键截图", evidenceColors.danger, evidenceColors.danger)
-        } else {
+          TextButton(onClick = onMissing, contentPadding = PaddingValues(0.dp)) {
+            OverviewStat("$missing 台缺关键截图 ›", evidenceColors.danger, evidenceColors.danger)
+          }
+        } else if (total > 0 && devices.any { it.hasScreenshotRequirement() }) {
           OverviewStat("关键截图已齐", evidenceColors.success, evidenceColors.success)
         }
-        if (unable > 0) OverviewStat("$unable 台无法取证", evidenceColors.warning, evidenceColors.warning)
+        if (unable > 0) OverviewStat("$unable 台提醒已关闭", evidenceColors.warning, evidenceColors.warning)
       }
     }
   }
@@ -758,10 +808,10 @@ private fun DeviceGroupCard(
             horizontalArrangement = Arrangement.spacedBy(spacing.s),
             verticalArrangement = Arrangement.spacedBy(spacing.xs),
           ) {
-            if (unable > 0) StatusChip("无法取证 $unable", evidenceColors.warning, evidenceColors.warningSoft)
+            if (unable > 0) StatusChip("提醒已关闭 $unable", evidenceColors.warning, evidenceColors.warningSoft)
             if (incomplete > 0) {
               StatusChip("缺截图 $incomplete", evidenceColors.danger, evidenceColors.dangerSoft)
-            } else {
+            } else if (devices.any { it.totalCount > 0 && it.hasScreenshotRequirement() }) {
               StatusChip("截图完整", evidenceColors.success, evidenceColors.successSoft)
             }
           }
@@ -819,7 +869,7 @@ private fun DeviceRow(device: DeviceWithItems, onClick: () -> Unit) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
-          if (!device.device.requiresEvidence) FilledTag("无法取证", evidenceColors.warning, evidenceColors.warningSoft)
+          if (!device.device.requiresEvidence) FilledTag("提醒已关闭", evidenceColors.warning, evidenceColors.warningSoft)
         }
         CountText("${device.recordedCount}/${device.totalCount}", color = if (progress >= 1f) progressColor else colors.onSurfaceVariant)
       }
@@ -847,16 +897,18 @@ fun DeviceScreen(
   onBack: () -> Unit,
   onOpenItem: (Long) -> Unit,
   onCapture: (Long) -> Unit,
-  onOpenPhoto: (Long, Int) -> Unit,
+  onOpenPhoto: (Long) -> Unit,
+  missingOnly: Boolean = false,
 ) {
-  val device by viewModel.observeDevice(deviceId).collectAsStateWithLifecycle(initialValue = null)
+  val device by remember(viewModel, deviceId) { viewModel.observeDevice(deviceId) }.collectAsStateWithLifecycle(initialValue = null)
   var showAddDialog by rememberSaveable { mutableStateOf(false) }
   var showRenameDialog by rememberSaveable { mutableStateOf(false) }
-  var keyOnly by rememberSaveable(deviceId) { mutableStateOf(false) }
-  var noncompliantOnly by rememberSaveable(deviceId) { mutableStateOf(false) }
+  var filter by rememberSaveable(deviceId) {
+    mutableStateOf(if (missingOnly) EvidenceFilter.MISSING_KEY else EvidenceFilter.ALL)
+  }
   val itemListState = rememberLazyListState()
   var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
-  var deletingDevice by rememberSaveable(deviceId) { mutableStateOf(false) }
+  var deletingDevice by remember(deviceId) { mutableStateOf(false) }
 
   val spacing = LocalSpacing.current
   Scaffold(
@@ -870,7 +922,7 @@ fun DeviceScreen(
         IconButton(onClick = { showAddDialog = true }, enabled = device != null) {
           Icon(Icons.Default.Add, contentDescription = "临时添加取证项")
         }
-        OverflowMenu(
+        if (device?.device?.isProjectOverview == false) OverflowMenu(
           actions = listOf(
             OverflowAction("修改设备名称", Icons.Default.Edit) { showRenameDialog = true },
             OverflowAction("删除设备", Icons.Default.DeleteOutline, destructive = true) { showDeleteDialog = true },
@@ -884,9 +936,8 @@ fun DeviceScreen(
     if (current == null) {
       Box(Modifier.fillMaxSize().padding(padding))
     } else {
-      val orderedItems = current.orderedItems.filter { evidence ->
-        (!keyOnly || evidence.item.isKeyScreenshot) &&
-          (!noncompliantOnly || evidence.item.conclusion == EvidenceConclusion.NON_COMPLIANT)
+      val orderedItems = remember(current, filter) {
+        current.orderedItems.filter { filter.matches(it, current.device.requiresEvidence) }
       }
       LazyColumn(
         state = itemListState,
@@ -901,10 +952,10 @@ fun DeviceScreen(
         }
         if (current.items.isNotEmpty()) {
           item(key = "filters") {
-            Row(horizontalArrangement = Arrangement.spacedBy(spacing.s)) {
-              FilterChip(selected = keyOnly, onClick = { keyOnly = !keyOnly }, label = { Text("关键截图") })
-              FilterChip(selected = noncompliantOnly, onClick = { noncompliantOnly = !noncompliantOnly }, label = { Text("不符合") })
-            }
+            EvidenceFilterChips(
+              listOf(EvidenceFilter.ALL, EvidenceFilter.UNRECORDED, EvidenceFilter.MISSING_KEY, EvidenceFilter.NON_COMPLIANT),
+              filter,
+            ) { filter = it; itemListState.requestScrollToItem(0) }
           }
           if (orderedItems.isEmpty()) {
             item(key = "no_results") {
@@ -920,7 +971,7 @@ fun DeviceScreen(
             showDivider = index > 0,
             onClick = { onOpenItem(evidence.item.id) },
             onCapture = { onCapture(evidence.item.id) },
-            onOpenPhoto = { index -> onOpenPhoto(evidence.item.id, index) },
+            onOpenPhoto = onOpenPhoto,
           )
         }
       }
@@ -1122,17 +1173,17 @@ private fun EvidenceRow(
   showDivider: Boolean,
   onClick: () -> Unit,
   onCapture: () -> Unit,
-  onOpenPhoto: (Int) -> Unit,
+  onOpenPhoto: (Long) -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
   val evidenceColors = LocalEvidenceColors.current
   val spacing = LocalSpacing.current
   val item = evidence.item
   val photos = remember(evidence.photos) { evidence.orderedPhotos }
-  val missingKey = requiresEvidence && item.isKeyScreenshot && !item.isNotApplicable && evidence.photos.isEmpty()
+  val missingKey = evidence.state.needsKeyScreenshot(requiresEvidence)
   val noncompliant = item.conclusion == EvidenceConclusion.NON_COMPLIANT
   val (statusText, statusColor) = when {
-    noncompliant -> "不符合" to evidenceColors.danger
+    noncompliant -> (if (evidence.isRecorded) "不符合" else "不符合 · 待补证据") to evidenceColors.danger
     !evidence.isRecorded && missingKey -> "关键截图未拍" to evidenceColors.danger
     !evidence.isRecorded -> "未记录" to evidenceColors.pending
     item.isNotApplicable -> "不适用" to evidenceColors.notApplicable
@@ -1243,9 +1294,9 @@ fun EvidenceItemScreen(
   viewModel: EvidenceViewModel,
   onBack: () -> Unit,
   onCapture: () -> Unit,
-  onOpenPhoto: (Int) -> Unit,
+  onOpenPhoto: (Long) -> Unit,
 ) {
-  val evidence by viewModel.observeEvidenceItem(itemId).collectAsStateWithLifecycle(initialValue = null)
+  val evidence by remember(viewModel, itemId) { viewModel.observeEvidenceItem(itemId) }.collectAsStateWithLifecycle(initialValue = null)
   val statuses by viewModel.saveStatuses.collectAsStateWithLifecycle()
   val current = evidence
 
@@ -1260,16 +1311,41 @@ fun EvidenceItemScreen(
   }
 
   var note by rememberSaveable(current.item.id, stateSaver = TextFieldValue.Saver) {
-    mutableStateOf(TextFieldValue(current.item.note))
+    mutableStateOf(TextFieldValue(viewModel.pendingNote(itemId) ?: current.item.note))
   }
-  val latestNote by rememberUpdatedState(note)
+  var draftDirty by rememberSaveable(itemId) { mutableStateOf(false) }
+  val saves = statuses[itemId] ?: ItemSaves()
+  // Reconcile only when a saved editor is first attached, never on each IME composition.
+  var reviewDraft by remember(itemId) {
+    mutableStateOf(draftDirty && viewModel.pendingNote(itemId) == null && note.text != current.item.note)
+  }
+  LaunchedEffect(itemId, current.item.note, saves.note) {
+    if (note.text == current.item.note) draftDirty = false
+    else if (!draftDirty && viewModel.pendingNote(itemId) == null) note = TextFieldValue(current.item.note)
+  }
+  if (reviewDraft) {
+    AlertDialog(
+      onDismissRequest = {},
+      title = { Text("发现未保存的备注") },
+      text = {
+        Text("草稿：${note.text}\n\n已保存：${current.item.note}", Modifier.verticalScroll(rememberScrollState()))
+      },
+      confirmButton = { TextButton(onClick = {
+        reviewDraft = false
+        viewModel.updateNote(itemId, note.text)
+      }) { Text("保存草稿") } },
+      dismissButton = { TextButton(onClick = {
+        reviewDraft = false
+        draftDirty = false
+        note = TextFieldValue(current.item.note)
+      }) { Text("保留已保存内容") } },
+    )
+  }
   val context = LocalContext.current
-  var isImporting by remember(current.item.id) { mutableStateOf(false) }
+  val gallery by viewModel.gallerySave.collectAsStateWithLifecycle()
+  val isImporting = gallery != null
   val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-    if (uris.isNotEmpty() && !isImporting) {
-      isImporting = true
-      viewModel.importPhotos(itemId, context.applicationContext, uris) { isImporting = false }
-    }
+    if (uris.isNotEmpty()) viewModel.importPhotos(itemId, context.applicationContext, uris)
   }
   fun openGallery() {
     if (!isImporting) importLauncher.launch("image/*")
@@ -1286,7 +1362,8 @@ fun EvidenceItemScreen(
     containerColor = PageBackground,
     topBar = {
       PageTopBar(title = current.item.name, onBack = onBack) {
-        SaveStatusLabel(status = statuses[itemId] ?: SaveStatus.IDLE, onRetry = { viewModel.updateNote(itemId, latestNote.text) })
+        SaveStatusLabel(saves, { viewModel.updateNote(itemId, note.text) },
+          { viewModel.retryConclusion(itemId) }, ::openGallery)
       }
     },
     bottomBar = {
@@ -1305,6 +1382,18 @@ fun EvidenceItemScreen(
         .verticalScroll(rememberScrollState()).padding(horizontal = PageMargin).padding(top = spacing.xs, bottom = spacing.xl),
       verticalArrangement = Arrangement.spacedBy(spacing.m),
     ) {
+      if (current.item.verificationMethod.isNotBlank()) {
+        var expanded by rememberSaveable(itemId) { mutableStateOf(false) }
+        SectionCard {
+          TextButton(onClick = { expanded = !expanded }, contentPadding = PaddingValues(0.dp)) {
+            Text(if (expanded) "核查方式 · 收起" else "核查方式 · 展开")
+          }
+          SelectionContainer {
+            Text(current.item.verificationMethod, style = MaterialTheme.typography.bodyMedium,
+              maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+          }
+        }
+      }
       SectionCard {
         Text("核查结论", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(spacing.s))
@@ -1376,7 +1465,7 @@ fun EvidenceItemScreen(
               Box(
                 modifier = Modifier.size(width = 142.dp, height = 106.dp)
                   .clip(MaterialTheme.shapes.medium).background(evidenceColors.neutralSoft)
-                  .clickable(role = Role.Button) { onOpenPhoto(index) },
+                  .clickable(role = Role.Button) { onOpenPhoto(photo.id) },
               ) {
                 AsyncImage(
                   model = File(photo.path),
@@ -1412,7 +1501,10 @@ fun EvidenceItemScreen(
             val textChanged = note.text != updated.text
             note = updated
             // Keep IME composition and selection even when the text itself is unchanged.
-            if (textChanged) viewModel.updateNote(itemId, updated.text)
+            if (textChanged) {
+              draftDirty = true
+              viewModel.updateNote(itemId, updated.text)
+            }
           },
           modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) viewModel.flushNote(itemId) },
           minLines = 4,
@@ -1421,15 +1513,6 @@ fun EvidenceItemScreen(
           supportingText = { Text("自动保存") },
           shape = MaterialTheme.shapes.medium,
         )
-      }
-      if (current.item.verificationMethod.isNotBlank()) {
-        SectionCard {
-          Text("核查方式", style = MaterialTheme.typography.titleSmall)
-          Spacer(Modifier.height(spacing.s))
-          SelectionContainer {
-            Text(current.item.verificationMethod, style = MaterialTheme.typography.bodyMedium)
-          }
-        }
       }
     }
   }
@@ -1481,12 +1564,24 @@ private fun EvidencePhotoActions(
 }
 
 @Composable
-private fun SaveStatusLabel(status: SaveStatus, onRetry: () -> Unit) {
-  when (status) {
-    SaveStatus.IDLE -> Unit
-    SaveStatus.SAVING -> Text("保存中", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 14.dp))
-    SaveStatus.SAVED -> Text("已保存", style = MaterialTheme.typography.labelMedium, color = Success, modifier = Modifier.padding(end = 14.dp))
-    SaveStatus.FAILED -> TextButton(onClick = onRetry) { Text("保存失败，重试", color = Danger) }
+private fun SaveStatusLabel(saves: ItemSaves, retryNote: () -> Unit, retryConclusion: () -> Unit, retryPhoto: () -> Unit) {
+  val states = listOf(saves.note, saves.conclusion, saves.photo)
+  when {
+    saves.note == SaveStatus.FAILED -> TextButton(onClick = retryNote) { Text("重试备注", color = Danger) }
+    saves.conclusion == SaveStatus.FAILED -> TextButton(onClick = retryConclusion) { Text("重试结论", color = Danger) }
+    saves.photo == SaveStatus.FAILED -> TextButton(onClick = retryPhoto) { Text("重新选图", color = Danger) }
+    SaveStatus.SAVING in states -> Text("保存中", style = MaterialTheme.typography.labelMedium)
+    SaveStatus.SAVED in states -> Text("已保存", style = MaterialTheme.typography.labelMedium, color = Success)
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EvidenceFilterChips(options: List<EvidenceFilter>, selected: EvidenceFilter, onSelect: (EvidenceFilter) -> Unit) {
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    options.forEach { option ->
+      FilterChip(selected = selected == option, onClick = { onSelect(option) }, label = { Text(option.label) })
+    }
   }
 }
 
@@ -1614,12 +1709,16 @@ private fun NameDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CreateDeviceDialog(
+  loaded: Boolean,
+  lastId: Long,
+  onCreateTemplate: () -> Unit,
+  onImportTemplate: () -> Unit,
   templates: List<DeviceTypeWithItems>,
   onDismiss: () -> Unit,
   onConfirm: (String, Long) -> Unit,
 ) {
   var name by rememberSaveable { mutableStateOf("") }
-  var selectedId by rememberSaveable(templates) { mutableStateOf(templates.firstOrNull()?.template?.id) }
+  var selectedId by rememberSaveable(templates) { mutableStateOf(templates.firstOrNull { it.template.id == lastId }?.template?.id ?: templates.firstOrNull()?.template?.id) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -1634,8 +1733,12 @@ private fun CreateDeviceDialog(
           modifier = Modifier.fillMaxWidth(),
         )
         Text("设备类型", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (templates.isEmpty()) {
+        if (!loaded) {
           Text("正在加载设备类型…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (templates.isEmpty()) {
+          Text("暂无普通设备模板，请先创建或导入。")
+          TextButton(onClick = onCreateTemplate) { Text("新建模板") }
+          TextButton(onClick = onImportTemplate) { Text("前往设置导入模板 JSON") }
         } else {
           Column(
             modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
@@ -1660,7 +1763,7 @@ private fun CreateDeviceDialog(
     confirmButton = {
       TextButton(
         onClick = { selectedId?.let { onConfirm(name.trim(), it) } },
-        enabled = name.isNotBlank() && selectedId != null,
+        enabled = name.isNotBlank() && templates.any { it.template.id == selectedId },
       ) { Text("添加") }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },

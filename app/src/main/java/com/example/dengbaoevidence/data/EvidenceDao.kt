@@ -141,7 +141,7 @@ interface EvidenceDao {
       FROM devices d
       LEFT JOIN device_type_templates t ON t.name = d.typeName
       WHERE d.projectId = :projectId
-      ORDER BY COALESCE(t.sortOrder, 2147483647), d.typeName, d.createdAt
+      ORDER BY COALESCE(t.sortOrder, 2147483647), d.typeName, d.createdAt, d.id
     """
   )
   fun observeDevices(projectId: Long): Flow<List<DeviceWithItems>>
@@ -153,7 +153,7 @@ interface EvidenceDao {
       FROM devices d
       LEFT JOIN device_type_templates t ON t.name = d.typeName
       WHERE d.projectId = :projectId
-      ORDER BY COALESCE(t.sortOrder, 2147483647), d.typeName, d.createdAt
+      ORDER BY COALESCE(t.sortOrder, 2147483647), d.typeName, d.createdAt, d.id
     """
   )
   suspend fun getDevices(projectId: Long): List<DeviceWithItems>
@@ -194,18 +194,30 @@ interface EvidenceDao {
   @Query("SELECT * FROM evidence_items WHERE id = :itemId")
   fun observeEvidenceItem(itemId: Long): Flow<EvidenceItemWithPhotos?>
 
+  @Transaction
+  @Query("SELECT * FROM evidence_items WHERE id IN (:ids)")
+  suspend fun getItemsWithPhotos(ids: List<Long>): List<EvidenceItemWithPhotos>
+
+  @Query("SELECT * FROM devices WHERE id IN (:ids)")
+  suspend fun getDevicesById(ids: List<Long>): List<DeviceEntity>
+
+  @Transaction
+  @Query("""SELECT d.* FROM devices d JOIN evidence_items i ON i.deviceId = d.id
+    JOIN photos p ON p.evidenceItemId = i.id WHERE p.id = :photoId""")
+  fun observePhotoDevice(photoId: Long): Flow<List<DeviceWithItems>>
+
   @Query("SELECT * FROM evidence_items WHERE id = :itemId")
   suspend fun getEvidenceItem(itemId: Long): EvidenceItemEntity?
 
   @Query("SELECT COALESCE(MAX(displayOrder), -1) FROM evidence_items WHERE deviceId = :deviceId")
   suspend fun maxEvidenceItemOrder(deviceId: Long): Int
 
-  @Query("UPDATE evidence_items SET note = :note, updatedAt = :updatedAt WHERE id = :itemId")
+  @Query("UPDATE evidence_items SET note = :note, updatedAt = MAX(updatedAt + 1, :updatedAt) WHERE id = :itemId")
   suspend fun updateNote(itemId: Long, note: String, updatedAt: Long): Int
 
   @Query(
     "UPDATE evidence_items SET isCompliant = :isCompliant, isNotApplicable = :isNotApplicable, " +
-      "updatedAt = :updatedAt WHERE id = :itemId",
+      "updatedAt = MAX(updatedAt + 1, :updatedAt) WHERE id = :itemId",
   )
   suspend fun updateConclusion(
     itemId: Long,
@@ -214,8 +226,25 @@ interface EvidenceDao {
     updatedAt: Long,
   ): Int
 
+  @Query("""UPDATE evidence_items SET note = :note, isCompliant = :compliant,
+    updatedAt = MAX(updatedAt + 1, :now) WHERE id = :id AND isNotApplicable = 0""")
+  suspend fun writeBatchNote(id: Long, note: String, compliant: Boolean, now: Long): Int
+
+  @Query("""UPDATE photos SET evidenceItemId = :targetId, sortOrder = :position
+    WHERE id = :id AND evidenceItemId = :sourceId""")
+  suspend fun movePhoto(id: Long, sourceId: Long, targetId: Long, position: Int): Int
+
+  @Query("UPDATE photos SET sortOrder = :position WHERE id = :id AND evidenceItemId = :itemId")
+  suspend fun updatePhotoOrder(id: Long, itemId: Long, position: Int): Int
+
   @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM photos WHERE evidenceItemId = :itemId")
   suspend fun maxPhotoOrder(itemId: Long): Int
+
+  @Query("SELECT * FROM photos WHERE path = :path LIMIT 1")
+  suspend fun getPhotoByPath(path: String): PhotoEntity?
+
+  @Query("UPDATE photos SET path = :path WHERE id = :id AND path = :expectedPath")
+  suspend fun restorePhotoPath(id: Long, expectedPath: String, path: String): Int
 
   @Query("SELECT * FROM photos WHERE id = :photoId")
   suspend fun getPhoto(photoId: Long): PhotoEntity?

@@ -66,7 +66,7 @@ class EvidenceNoteEditingTest {
     waitForSaved(expected)
     field.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(8)))
     field.performTextInputSelection(TextRange(4))
-    compose.runOnIdle { assertEquals(SaveStatus.SAVED, viewModel.saveStatuses.value[itemId]) }
+    compose.runOnIdle { assertEquals(SaveStatus.SAVED, viewModel.saveStatuses.value[itemId]?.note) }
     field.performTextInput("()")
     waitForSaved("设备配置()（已核查）正常")
   }
@@ -74,7 +74,7 @@ class EvidenceNoteEditingTest {
   private fun waitForSaved(expected: String) {
     compose.waitUntil(5_000) {
       runBlocking { database.evidenceDao().getEvidenceItem(itemId)?.note == expected } &&
-        viewModel.saveStatuses.value[itemId] == SaveStatus.SAVED
+        viewModel.saveStatuses.value[itemId]?.note == SaveStatus.SAVED
     }
   }
 }

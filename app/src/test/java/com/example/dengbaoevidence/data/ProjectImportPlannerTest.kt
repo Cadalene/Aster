@@ -5,6 +5,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProjectImportPlannerTest {
+  @get:org.junit.Rule val files = org.junit.rules.TemporaryFolder()
+
   private fun item(id: Long = 1, name: String = "核查项", photos: List<ProjectImportPhoto> = emptyList()) = ProjectImportItem(
     id, name, 0, true, 2, false, false, false, false, "导入备注", "核查方式", 10, photos,
   )
@@ -47,13 +49,50 @@ class ProjectImportPlannerTest {
   }
 
   @Test fun deduplicatesHashesWithinOneItemButNotAcrossItemsOrDevices() {
-    val hash = "a".repeat(64)
+    val original = files.newFile().apply { writeBytes(byteArrayOf(42)) }
+    val hash = ProjectPackageImporter.sha256(original)
     val other = "b".repeat(64)
     val incoming = archive(device(items = listOf(item(photos = listOf(photo(1, hash), photo(2, other), photo(3, other))),
       item(2, "另一个取证项", listOf(photo(4, hash))))), device(2, "另一台设备", items = listOf(item(3, photos = listOf(photo(5, hash))))))
-    val plan = ProjectImportPlanner.build(5, incoming, listOf(local(photos = listOf(PhotoEntity(1, 20, "unused", 1, 0, hash.uppercase())))))
+    val plan = ProjectImportPlanner.build(5, incoming, listOf(local(photos = listOf(PhotoEntity(1, 20, original.absolutePath, 1, 0, hash.uppercase())))))
     assertEquals(2, plan.duplicatePhotoCount)
     assertEquals(setOf(2L, 4L, 5L), plan.photosToImport.map { it.photoId }.toSet())
+  }
+
+  @Test fun missingEmptyAndSameLengthCorruptOriginalsAreRecoveredNotSkipped() {
+    val file = files.newFile().apply { writeBytes(byteArrayOf(1)) }
+    val hash = ProjectPackageImporter.sha256(file)
+    val row = PhotoEntity(3, 20, file.absolutePath, 1, 0, hash)
+    val source = archive(device(items = listOf(item(photos = listOf(photo(1, hash), photo(2, hash))))))
+    listOf(byteArrayOf(2), byteArrayOf(), null).forEach { bytes ->
+      if (bytes == null) file.delete() else file.writeBytes(bytes)
+      val plan = ProjectImportPlanner.build(5, source, listOf(local(photos = listOf(row))))
+      assertEquals(mapOf(SourcePhotoKey(1, 1, 1) to listOf(row)), plan.repairs)
+      assertEquals(1, plan.photosToImport.size)
+      assertEquals(1, plan.duplicatePhotoCount)
+    }
+  }
+
+  @Test fun protectedConclusionsAndBlankSourcesMatchTheCommitRule() {
+    for (localConclusion in EvidenceConclusion.entries) for (incoming in EvidenceConclusion.entries) {
+      for (localProof in listOf(false,true)) for (sourceProof in listOf(false,true)) {
+        val base = local(note = if (localProof) "本机" else "")
+        val original = base.items.single()
+        val target = original.copy(item = original.item.copy(
+          isCompliant = localConclusion != EvidenceConclusion.NON_COMPLIANT,
+          isNotApplicable = localConclusion == EvidenceConclusion.NOT_APPLICABLE))
+        val source = item().copy(note = if (sourceProof) "来源" else "",
+          isCompliant = incoming != EvidenceConclusion.NON_COMPLIANT,
+          isNotApplicable = incoming == EvidenceConclusion.NOT_APPLICABLE)
+        val plan = ProjectImportPlanner.build(5, archive(device(items = listOf(source))),
+          listOf(base.copy(items = listOf(target))))
+        val protected = localProof || localConclusion != EvidenceConclusion.COMPLIANT
+        val meaningful = sourceProof || incoming != EvidenceConclusion.COMPLIANT
+        assertEquals(protected && meaningful && incoming != localConclusion, plan.conflicts.isNotEmpty())
+        assertEquals(!protected && meaningful, target.state.canAcceptIncomingConclusion(source.state))
+        assertEquals(meaningful, target.state.canAcceptIncomingConclusion(source.state, true))
+      }
+    }
   }
 
   @Test fun notesAppendWithBlankLineAndRepeatedImportsDoNotGrowNotes() {

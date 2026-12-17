@@ -41,6 +41,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,7 +64,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.dengbaoevidence.data.AppSettings
 import com.example.dengbaoevidence.data.BackupSpaceMonitor.Companion.formatBytes
 import com.example.dengbaoevidence.data.TemplateConflictStrategy
-import com.example.dengbaoevidence.data.TemplateImportPreview
 import com.example.dengbaoevidence.data.WordTemplateStore
 import com.example.dengbaoevidence.data.persistExportDirectory
 import com.example.dengbaoevidence.theme.AppAppearance
@@ -75,8 +75,6 @@ import java.io.File
 
 private val SettingsPageBackground: Color
   @Composable get() = MaterialTheme.colorScheme.background
-
-private data class PendingTemplateImport(val uri: Uri, val preview: TemplateImportPreview)
 
 private const val ASTER_PROJECT_ADDRESS = "github.com/Cadalene/Aster"
 
@@ -100,13 +98,14 @@ fun SettingsScreen(
       android.widget.Toast.makeText(context, "无法打开网页，请检查是否已安装浏览器", android.widget.Toast.LENGTH_SHORT).show()
     }
   }
+  var autoUpdate by remember { mutableStateOf(AppSettings.autoCheck(context)) }
+  val checkingUpdate by viewModel.checkingUpdate.collectAsStateWithLifecycle()
   val appVersion = remember(context) {
     context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "未知"
   }
   var exportRootUri by remember { mutableStateOf(AppSettings.exportRootTreeUri(context)) }
   val exportState by viewModel.exportProgress.collectAsStateWithLifecycle()
   val backupPreflight by viewModel.backupPreflight.collectAsStateWithLifecycle()
-  val backupSuccessMessage by viewModel.backupSuccessMessage.collectAsStateWithLifecycle()
   val wordTemplateBusy by viewModel.wordTemplateBusy.collectAsStateWithLifecycle()
   val wordTemplateRevision by viewModel.wordTemplateRevision.collectAsStateWithLifecycle()
   val wordTemplateName = remember(wordTemplateRevision) { WordTemplateStore.name(context) }
@@ -158,7 +157,7 @@ fun SettingsScreen(
       importingTemplates = false
       if (preview != null) {
         conflictStrategy = TemplateConflictStrategy.SKIP
-        pendingTemplateImport = PendingTemplateImport(uri, preview)
+        pendingTemplateImport = preview
       }
     }
   }
@@ -241,6 +240,29 @@ fun SettingsScreen(
       item(key = "templates_title") { SettingsGroupTitle("模板管理") }
       item(key = "templates") {
         SectionCard(contentPadding = 0.dp) {
+          Row(
+            Modifier.fillMaxWidth().padding(LocalSpacing.current.l),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(Modifier.weight(1f)) {
+              Text("启动时自动检查更新")
+              Text("每 24 小时仅查询一次 GitHub 发布信息，不上传取证资料。", style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = autoUpdate, onCheckedChange = {
+              autoUpdate = it
+              AppSettings.setAutoCheck(context, it)
+            })
+          }
+          SettingsDivider()
+          SettingsActionRow(
+            icon = Icons.Default.FileDownload,
+            title = "手动检查更新",
+            supporting = if (checkingUpdate) "正在检查…" else "仅打开 GitHub 发布页，不在应用内安装",
+            enabled = !checkingUpdate,
+            busy = checkingUpdate,
+            onClick = { viewModel.checkUpdate(context, manual = true) },
+          )
+          SettingsDivider()
           SettingsActionRow(
             icon = Icons.Default.Description,
             title = "Word 导出模板",
@@ -293,6 +315,29 @@ fun SettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(LocalSpacing.current.l),
+          )
+          SettingsDivider()
+          Row(
+            Modifier.fillMaxWidth().padding(LocalSpacing.current.l),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(Modifier.weight(1f)) {
+              Text("启动时自动检查更新")
+              Text("每 24 小时仅查询一次 GitHub 发布信息，不上传取证资料。", style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = autoUpdate, onCheckedChange = {
+              autoUpdate = it
+              AppSettings.setAutoCheck(context, it)
+            })
+          }
+          SettingsDivider()
+          SettingsActionRow(
+            icon = Icons.Default.FileDownload,
+            title = "手动检查更新",
+            supporting = if (checkingUpdate) "正在检查…" else "仅打开 GitHub 发布页，不在应用内安装",
+            enabled = !checkingUpdate,
+            busy = checkingUpdate,
+            onClick = { viewModel.checkUpdate(context, manual = true) },
           )
           SettingsDivider()
           SettingsActionRow(
@@ -414,19 +459,25 @@ fun SettingsScreen(
     )
   }
 
-  backupSuccessMessage?.let { message ->
-    AlertDialog(
-      onDismissRequest = viewModel::clearBackupSuccessMessage,
-      title = { Text("备份成功") },
-      text = { Text(message) },
-      confirmButton = {
-        TextButton(onClick = viewModel::clearBackupSuccessMessage) { Text("确认") }
-      },
-    )
-  }
-
   pendingTemplateImport?.let { pending ->
-    AlertDialog(
+    var confirmEmpty by remember(pending) { mutableStateOf(false) }
+    fun submit() {
+      pendingTemplateImport = null
+      importingTemplates = true
+      viewModel.importDeviceTypeTemplates(pending, conflictStrategy, confirmEmpty) { importingTemplates = false }
+    }
+    if (confirmEmpty) {
+      AlertDialog(
+        onDismissRequest = { confirmEmpty = false },
+        title = { Text("确认清空模板取证项？") },
+        text = { Text("下列模板覆盖后仅剩“其他”，原有普通取证项将全部删除，无法撤销。\n" +
+          pending.preview.emptiedTemplates.joinToString("、"), Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton(onClick = ::submit, enabled = !exportBusy) {
+          Text("确认清空并覆盖", color = MaterialTheme.colorScheme.error)
+        } },
+        dismissButton = { TextButton(onClick = { confirmEmpty = false }) { Text("返回检查") } },
+      )
+    } else AlertDialog(
       onDismissRequest = { pendingTemplateImport = null },
       title = { Text("导入设备类型模板") },
       text = {
@@ -479,9 +530,9 @@ fun SettingsScreen(
       },
       confirmButton = {
         TextButton(enabled = !exportBusy, onClick = {
-          pendingTemplateImport = null
-          importingTemplates = true
-          viewModel.importDeviceTypeTemplates(context, pending.uri, conflictStrategy) { importingTemplates = false }
+          if (conflictStrategy == TemplateConflictStrategy.OVERWRITE && pending.preview.emptiedTemplates.isNotEmpty()) {
+            confirmEmpty = true
+          } else submit()
         }) { Text("确认导入") }
       },
       dismissButton = { TextButton(onClick = { pendingTemplateImport = null }) { Text("取消") } },

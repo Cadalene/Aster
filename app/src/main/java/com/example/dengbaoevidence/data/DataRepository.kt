@@ -202,6 +202,10 @@ class DataRepository(
     val differentNames = duplicateNames - identicalNames.toSet()
     TemplateImportPreview(
       templateCount = packageData.templates.size,
+      emptiedTemplates = packageData.templates.filter { incoming ->
+        incoming.items.none { it.name != OTHER_ITEM_NAME } &&
+          existingTemplates[incoming.name]?.items?.any { it.name != OTHER_ITEM_NAME } == true
+      }.map { it.name },
       duplicateNames = duplicateNames,
       identicalNames = identicalNames,
       differentNames = differentNames,
@@ -240,6 +244,7 @@ class DataRepository(
   suspend fun importDeviceTypes(
     packageData: TemplateTransferPackage,
     conflictStrategy: TemplateConflictStrategy,
+    confirmedEmpty: Set<String> = emptySet(),
   ): TemplateImportResult = database.withTransaction {
     ensureSystemTemplates()
     val existingTemplates = dao.getDeviceTypes().associateBy { it.template.name }.toMutableMap()
@@ -252,6 +257,11 @@ class DataRepository(
 
     packageData.templates.forEach { imported ->
       val existing = existingTemplates[imported.name]
+      if (conflictStrategy == TemplateConflictStrategy.OVERWRITE &&
+        existing?.items?.any { it.name != OTHER_ITEM_NAME } == true &&
+        imported.items.none { it.name != OTHER_ITEM_NAME }) {
+        check(imported.name in confirmedEmpty) { "覆盖将清空“${imported.name}”的普通取证项，请重新确认" }
+      }
       when {
         existing != null && templateDifference(existing, imported).isEmpty() -> skippedCount++
         existing?.template?.isSystemTemplate == true && conflictStrategy == TemplateConflictStrategy.OVERWRITE -> {
@@ -478,6 +488,7 @@ class DataRepository(
     val trimmedName = name.trim()
     require(trimmedName.isNotEmpty()) { "设备名称不能为空" }
     val current = requireNotNull(dao.getDevice(deviceId)) { "设备不存在" }
+    check(!current.isProjectOverview) { "项目整体情况不能改名" }
     check(dao.getDevices(current.projectId).none { it.device.id != deviceId && sameEvidenceName(it.device.name, trimmedName) }) {
       "此项目已有同名设备"
     }
@@ -492,6 +503,7 @@ class DataRepository(
   suspend fun deleteDevice(deviceId: Long): PhotoCleanupResult {
     val photoPaths = database.withTransaction {
       val device = requireNotNull(dao.getDeviceWithItems(deviceId)) { "设备不存在" }
+      check(!device.device.isProjectOverview) { "项目整体情况不能单独删除" }
       val paths = device.items.flatMap { item -> item.photos }.map { photo -> photo.path }
       check(dao.deleteDevice(deviceId) == 1) { "设备删除失败" }
       paths
@@ -519,6 +531,108 @@ class DataRepository(
     )
   }
 
+  // Fetch only the reviewed rows and their owners. Canonical order makes snapshots independent of Room relation order.
+  private suspend fun snapshots(ids: Collection<Long>): List<EvidenceSnapshot> {
+    val rows = ids.distinct().chunked(500).flatMap { dao.getItemsWithPhotos(it) }.associateBy { it.item.id }
+    val devices = rows.values.map { it.item.deviceId }.distinct().chunked(500)
+      .flatMap { dao.getDevicesById(it) }.associateBy { it.id }
+    return ids.map { id ->
+      val row = checkNotNull(rows[id]) { "取证项已变化，请重新操作" }
+      EvidenceSnapshot(devices.getValue(row.item.deviceId), row.copy(photos = row.orderedPhotos))
+    }
+  }
+
+  suspend fun previewBatchEvidenceUpdate(
+    projectId: Long,
+    group: BatchGroup,
+    scopeIds: Set<Long>,
+    selectedIds: Set<Long>,
+    note: String,
+    conclusion: EvidenceConclusion? = null,
+    sourceItemId: Long? = null,
+    busyIds: Set<Long> = emptySet(),
+  ): BatchEvidencePlan = database.withTransaction {
+    val rows = snapshots(scopeIds + listOfNotNull(sourceItemId)).associateBy { it.id }
+    buildBatchPlan(projectId, group, scopeIds.map(rows::getValue), selectedIds, note, conclusion,
+      sourceItemId?.let(rows::getValue), busyIds)
+  }
+
+  suspend fun applyBatchEvidenceUpdate(
+    plan: BatchEvidencePlan,
+    verified: Boolean,
+    busyIds: Set<Long> = emptySet(),
+  ): EvidenceEdit = database.withTransaction {
+    require(verified) { "请确认已逐台核查所选设备配置" }
+    val current = snapshots(plan.reviewedIds).associateBy { it.id }
+    val targets = plan.targets.map { current.getValue(it.id) }
+    val source = plan.source?.let { current.getValue(it.id) }
+    check(targets == plan.targets && source == plan.source && plan.reviewedIds.none { it in busyIds }) {
+      "记录或保存状态已变化，请重新预览"
+    }
+    val checked = buildBatchPlan(plan.projectId, plan.group, targets, plan.affectedIds, plan.note,
+      plan.conclusion, source, busyIds)
+    check(checked.targets == plan.targets) { "部分设备已不再符合条件，请重新预览" }
+    val now = System.currentTimeMillis()
+    targets.forEach { row ->
+      val compliant = (plan.conclusion ?: row.record.item.conclusion) == EvidenceConclusion.COMPLIANT
+      check(dao.writeBatchNote(row.id, plan.note, compliant, now) == 1)
+    }
+    EvidenceEdit(EditKind.BATCH, targets, snapshots(plan.affectedIds), plan.skipped)
+  }
+
+  fun observePhotoDevice(photoId: Long) = dao.observePhotoDevice(photoId)
+
+  suspend fun movePhoto(photoId: Long, from: EvidenceItemWithPhotos, to: EvidenceItemWithPhotos): EvidenceEdit =
+    database.withTransaction {
+      val ids = listOf(from.item.id, to.item.id)
+      require(ids.first() != ids.last()) { "请选择其他取证项" }
+      val before = snapshots(ids)
+      val (source, target) = before
+      require(source.device.id == target.device.id) { "照片只能在同一设备内移动" }
+      check(source.record == from.copy(photos = from.orderedPhotos) && target.record == to.copy(photos = to.orderedPhotos)) {
+        "源项或目标项已变化，请重新选择"
+      }
+      check(source.record.photos.any { it.id == photoId }) { "照片已不在源项" }
+      val position = Math.addExact(dao.maxPhotoOrder(target.id), 1)
+      check(dao.movePhoto(photoId, source.id, target.id, position) == 1)
+      // Progress and missing-shot status are derived from @Relation, never cached in v7.
+      EvidenceEdit(EditKind.MOVE, before, snapshots(ids))
+    }
+
+  suspend fun reorderPhotos(expected: EvidenceItemWithPhotos, orderedIds: List<Long>): EvidenceEdit =
+    database.withTransaction {
+      val id = expected.item.id
+      val before = snapshots(listOf(id))
+      val current = before.single().record
+      check(current == expected.copy(photos = expected.orderedPhotos)) { "取证项已变化，请重新排序" }
+      validatePhotoOrder(current.photos, orderedIds)
+      orderedIds.forEachIndexed { index, photoId -> check(dao.updatePhotoOrder(photoId, id, index) == 1) }
+      EvidenceEdit(EditKind.REORDER, before, snapshots(listOf(id)))
+    }
+
+  suspend fun undoEvidenceEdit(edit: EvidenceEdit, busyIds: Set<Long> = emptySet()) = database.withTransaction {
+    check(edit.itemIds.none { it in busyIds } && snapshots(edit.itemIds) == edit.after) {
+      "记录或照片已有后续变更，无法安全撤销"
+    }
+    when (edit.kind) {
+      EditKind.BATCH -> edit.before.forEach { row ->
+        val item = row.record.item
+        check(dao.writeBatchNote(item.id, item.note, item.isCompliant, System.currentTimeMillis()) == 1)
+      }
+      EditKind.MOVE -> {
+        val source = edit.before.first()
+        val target = edit.before.last()
+        val movedIds = edit.after.last().record.photos.map { it.id }.toSet()
+        val moved = source.record.photos.single { it.id in movedIds }
+        check(dao.movePhoto(moved.id, target.id, source.id, moved.sortOrder) == 1)
+      }
+      EditKind.REORDER -> edit.before.single().record.photos.forEach { photo ->
+        check(dao.updatePhotoOrder(photo.id, photo.evidenceItemId, photo.sortOrder) == 1)
+      }
+    }
+    Unit
+  }
+
   suspend fun updateNote(itemId: Long, note: String) {
     check(dao.updateNote(itemId, note, System.currentTimeMillis()) == 1) { "取证项不存在" }
   }
@@ -529,6 +643,33 @@ class DataRepository(
     check(dao.updateConclusion(itemId, isCompliant, isNotApplicable, System.currentTimeMillis()) == 1) {
       "取证项不存在"
     }
+  }
+
+  suspend fun registeredPhoto(path: String) = dao.getPhotoByPath(path)
+
+  // Registration and discard serialize on Room's writer. A recreated UI may repeat either operation.
+  suspend fun commitCapture(itemId: Long, file: File): Long = withContext(Dispatchers.IO) {
+    val path = file.absolutePath
+    val hash = ProjectPackageImporter.sha256(file)
+    withContext(NonCancellable) {
+      database.withTransaction {
+        val existing = dao.getPhotoByPath(path)
+        if (existing == null) registerPhoto(itemId, file, hash)
+        else {
+          check(existing.evidenceItemId == itemId && existing.sha256.equals(hash, true))
+          existing.id
+        }
+      }
+      val confirmed = requireNotNull(dao.getPhotoByPath(path))
+      check(confirmed.evidenceItemId == itemId)
+      confirmed.id
+    }
+  }
+
+  suspend fun discardCapture(file: File): Boolean = database.withTransaction {
+    if (dao.getPhotoByPath(file.absolutePath) != null) return@withTransaction false
+    check(!file.exists() || file.delete()) { "未能清理拍照文件" }
+    true
   }
 
   suspend fun registerPhoto(itemId: Long, file: File, sha256: String): Long =
@@ -558,16 +699,16 @@ class DataRepository(
       check(dao.deletePhoto(photoId) == 1) { "照片不存在" }
       photo.path
     }
-    path?.let { deletedPath ->
-      withContext(Dispatchers.IO) {
-        File(deletedPath).delete()
-      }
-    }
+    path?.let { deletedPath -> deletePhotoFiles(listOf(deletedPath)) }
   }
 
   private suspend fun deletePhotoFiles(paths: List<String>): PhotoCleanupResult = withContext(Dispatchers.IO) {
+    // Directory names describe the original capture, not the current owner after a move.
+    val referenced = if (paths.size == 1) {
+      setOfNotNull(dao.getPhotoByPath(paths.single())?.path)
+    } else dao.getAllPhotoPaths().toSet()
     var failedFileCount = 0
-    paths.distinct().forEach { path ->
+    paths.distinct().filterNot { it in referenced }.forEach { path ->
       val file = File(path)
       if (file.exists() && !file.delete()) failedFileCount += 1
     }
@@ -594,7 +735,7 @@ class DataRepository(
       check(ProjectPackageImporter.read(archive.file) == archive) { "导入文件已变化，请重新选择文件" }
       val selected = selectedImportArchive(archive, reviewedPlan.devices.map { it.sourceDevice.id }.toSet())
       val importDirectory = File(originalsDirectory, "import_${UUID.randomUUID()}")
-      val stagedPhotos = mutableMapOf<SourcePhotoKey, File>()
+      val stagedPhotos = mutableMapOf<SourcePhotoKey, List<File>>()
       val photoKeys = reviewedPlan.photosToImport.toSet()
       var committed = false
       try {
@@ -604,20 +745,23 @@ class DataRepository(
             selected.devices.forEach { device -> device.items.forEach { item -> item.photos.forEach { photo ->
               val key = SourcePhotoKey(device.id, item.id, photo.id)
               if (key in photoKeys) {
-                val output = File(importDirectory, "${photo.id}.${photo.extension}")
-                zip.getInputStream(requireNotNull(zip.getEntry(photo.entryName))).use { input ->
-                  output.outputStream().use { fileOutput ->
-                    val buffered = fileOutput.buffered()
-                    input.copyTo(buffered)
-                    buffered.flush()
-                    fileOutput.fd.sync()
+                // Restoring repeated local references needs one distinct, verified path per row.
+                stagedPhotos[key] = List(reviewedPlan.repairs[key]?.size ?: 1) { copyIndex ->
+                  val output = File(importDirectory, "${photo.id}_$copyIndex.${photo.extension}")
+                  zip.getInputStream(requireNotNull(zip.getEntry(photo.entryName))).use { input ->
+                    output.outputStream().use { fileOutput ->
+                      val buffered = fileOutput.buffered()
+                      input.copyTo(buffered)
+                      buffered.flush()
+                      fileOutput.fd.sync()
+                    }
                   }
+                  check(output.length() == photo.fileSize && ProjectPackageImporter.sha256(output) == photo.sha256) {
+                    "导入照片校验失败，未修改原有数据"
+                  }
+                  output.setLastModified(photo.createdAt)
+                  output
                 }
-                check(output.length() == photo.fileSize && ProjectPackageImporter.sha256(output) == photo.sha256) {
-                  "导入照片校验失败，未修改原有数据"
-                }
-                output.setLastModified(photo.createdAt)
-                stagedPhotos[key] = output
               }
             } } }
           }
@@ -650,8 +794,8 @@ class DataRepository(
               val isNewDevice = plan.devices.single { it.sourceDevice.id == action.sourceDeviceId }.targetDeviceId == null
               val note = appendImportedNote(local?.item?.note.orEmpty(), source.note)
               val useIncoming = mode == ProjectImportMode.COMPLETE && (local == null ||
-                (local.photos.isEmpty() && local.item.note.isBlank()) ||
-                SourceItemKey(action.sourceDeviceId, source.id) in useIncomingConclusions)
+                local.state.canAcceptIncomingConclusion(source.state,
+                  SourceItemKey(action.sourceDeviceId, source.id) in useIncomingConclusions))
               val conclusion = if (useIncoming) source.conclusion else local?.item?.conclusion ?: EvidenceConclusion.COMPLIANT
               val now = System.currentTimeMillis()
               val itemId = action.targetItemId ?: dao.insertEvidenceItem(EvidenceItemEntity(
@@ -674,16 +818,23 @@ class DataRepository(
               }
               var photoOrder = dao.maxPhotoOrder(itemId) + 1
               source.photos.sortedBy { it.sortOrder }.forEach { photo ->
-                stagedPhotos[SourcePhotoKey(action.sourceDeviceId, source.id, photo.id)]?.let { file ->
-                  dao.insertPhoto(PhotoEntity(evidenceItemId = itemId, path = file.absolutePath,
-                    createdAt = photo.createdAt, sortOrder = photoOrder++, sha256 = photo.sha256))
-                  addedPhotos++
+                val key = SourcePhotoKey(action.sourceDeviceId, source.id, photo.id)
+                stagedPhotos[key]?.forEachIndexed { index, file ->
+                  val broken = plan.repairs[key]?.get(index)
+                  if (broken != null) {
+                    check(broken.evidenceItemId == itemId)
+                    check(dao.restorePhotoPath(broken.id, broken.path, file.absolutePath) == 1)
+                  } else {
+                    dao.insertPhoto(PhotoEntity(evidenceItemId = itemId, path = file.absolutePath,
+                      createdAt = photo.createdAt, sortOrder = photoOrder++, sha256 = photo.sha256))
+                    addedPhotos++
+                  }
                 }
               }
             }
             beforeCommit()
             ProjectImportResult(plan.devices.count { it.targetDeviceId == null }, plan.devices.count { it.targetDeviceId != null },
-              addedItems, addedPhotos, plan.duplicatePhotoCount, addedNotes, updatedConclusions)
+              addedItems, addedPhotos, plan.duplicatePhotoCount, addedNotes, updatedConclusions, plan.restoredCount)
           }
           committed = true
           result

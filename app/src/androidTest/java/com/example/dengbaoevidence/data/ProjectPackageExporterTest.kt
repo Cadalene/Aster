@@ -118,6 +118,32 @@ class ProjectPackageExporterTest {
     }
   }
 
+  @Test fun preservesDeviceOrderAndExportsOtherLastWithoutRewritingHistory() {
+    val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    val file = File.createTempFile("order_", ".zip", context.cacheDir)
+    val items = listOf("基础", "其他", "S3", "A3").mapIndexed { index, label ->
+      EvidenceItemWithPhotos(EvidenceItemEntity(index + 1L, 1, label, index, false, null,
+        label == "其他", false, updatedAt = 1), emptyList())
+    }
+    val data = ProjectExportData(ProjectEntity(1, "项目", 1), listOf(
+      DeviceWithItems(DeviceEntity(1, 1, "乙", "Z", 2), items),
+      DeviceWithItems(DeviceEntity(2, 1, "甲", "A", 1), emptyList()),
+    ))
+    try {
+      ProjectPackageExporter.export(context, data, file)
+      ZipFile(file).use { zip ->
+        val raw = zip.getInputStream(zip.getEntry("data.js")).bufferedReader().use { it.readText() }
+        val devices = JSONObject(raw.removePrefix("window.EVIDENCE_EXPORT = ").trim().removeSuffix(";")).getJSONArray("devices")
+        assertEquals("乙", devices.getJSONObject(0).getString("name"))
+        val exported = devices.getJSONObject(0).getJSONArray("items")
+        assertEquals(listOf("基础", "S3", "A3", "其他"), (0..3).map { exported.getJSONObject(it).getString("name") })
+        assertEquals((0..3).toList(), (0..3).map { exported.getJSONObject(it).getInt("displayOrder") })
+        assertEquals(1, items[1].item.displayOrder)
+      }
+      assertEquals(2, ProjectPackageImporter.read(file).devices.size)
+    } finally { file.delete() }
+  }
+
   private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
     .digest(bytes)
     .joinToString("") { byte -> "%02x".format(byte) }

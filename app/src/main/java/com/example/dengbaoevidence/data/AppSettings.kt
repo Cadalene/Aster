@@ -14,6 +14,14 @@ object AppSettings {
   private const val EXPANDED_DEVICE_TYPES_PREFIX = "expanded_device_types_"
   private const val PROJECT_LIST_SCROLL_PREFIX = "project_list_scroll_"
 
+  private fun preferences(context: Context) = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+  fun autoCheck(context: Context) = preferences(context).getBoolean("auto_check", true)
+  fun setAutoCheck(context: Context, enabled: Boolean) = preferences(context).edit { putBoolean("auto_check", enabled) }
+  fun lastUpdateCheck(context: Context) = preferences(context).getLong("last_update_check", 0L)
+  fun markUpdateCheck(context: Context, now: Long) = preferences(context).edit { putLong("last_update_check", now) }
+  fun ignoredVersion(context: Context) = preferences(context).getString("ignored_version", null)
+  fun ignoreVersion(context: Context, version: String) = preferences(context).edit { putString("ignored_version", version) }
+
   fun appearance(context: Context): AppAppearance =
     AppAppearance.fromStorage(
       context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
@@ -72,6 +80,7 @@ object AppSettings {
   fun clearProjectUiState(context: Context, projectId: Long) {
     context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
       .edit {
+        remove("last_template_$projectId")
         remove(expandedDeviceTypesKey(projectId))
         remove(projectListScrollIndexKey(projectId))
         remove(projectListScrollOffsetKey(projectId))
@@ -85,6 +94,14 @@ object AppSettings {
   fun setExportRootTreeUri(context: Context, uri: Uri) {
     context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
       .edit { putString(EXPORT_ROOT_TREE_URI, uri.toString()) }
+  }
+
+  fun lastTemplateId(context: Context, projectId: Long) =
+    context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).getLong("last_template_$projectId", -1L)
+
+  fun setLastTemplate(context: Context, projectId: Long, templateId: Long) {
+    context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+      .edit { putLong("last_template_$projectId", templateId) }
   }
 
   fun projectListScrollPosition(context: Context, projectId: Long): ProjectListScrollPosition {

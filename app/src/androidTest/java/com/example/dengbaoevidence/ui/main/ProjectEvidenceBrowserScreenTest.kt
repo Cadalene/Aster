@@ -15,6 +15,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.dengbaoevidence.data.DataRepository
 import com.example.dengbaoevidence.data.EvidenceDatabase
+import com.example.dengbaoevidence.data.EvidenceConclusion
 import com.example.dengbaoevidence.theme.DengBaoEvidenceTheme
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
@@ -35,7 +36,9 @@ class ProjectEvidenceBrowserScreenTest {
       val switch = repository.createDeviceType("交换机")
       repository.addTemplateItem(firewall, "日志转发")
       repository.addTemplateItem(switch, "日志转发")
-      repository.createDevice(project, "防火墙 01", firewall)
+      val first = repository.createDevice(project, "防火墙 01", firewall)
+      val row = database.evidenceDao().getDeviceWithItems(first)!!.items.first { it.item.name == "日志转发" }
+      repository.updateConclusion(row.item.id, EvidenceConclusion.NON_COMPLIANT)
       repository.createDevice(project, "交换机 01", switch)
       project
     }
@@ -50,7 +53,7 @@ class ProjectEvidenceBrowserScreenTest {
               viewModel = viewModel,
               onBack = { browsing = false },
               onOpenItem = {},
-              onOpenPhoto = { _, _ -> },
+              onOpenPhoto = {},
             )
           } else {
             ProjectScreen(
@@ -67,8 +70,12 @@ class ProjectEvidenceBrowserScreenTest {
       compose.onNodeWithText("按取证项浏览").performClick()
       waitForText("全部设备类型")
       compose.onNodeWithText("日志转发").assertIsDisplayed()
-      compose.onNodeWithText("2 台设备").assertIsDisplayed()
+      compose.onNodeWithText("命中 2 / 共 2 台").assertIsDisplayed()
 
+      compose.onNodeWithText("符合").performClick()
+      compose.onNodeWithText("日志转发").assertDoesNotExist()
+      compose.onNodeWithText("不符合").performClick()
+      compose.onNodeWithText("命中 1 / 共 2 台").assertIsDisplayed()
       compose.onNodeWithText("全部设备类型").performClick()
       waitForText("全选")
       compose.onNodeWithText("全选").performClick()
